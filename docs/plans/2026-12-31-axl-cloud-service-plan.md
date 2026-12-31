@@ -235,6 +235,7 @@ axl-cloud-service/
 
 - 2026-12-31：完成规划归档；完成 **M0**（提交 `1d6d3271`）：SHA-256 仓库创建并推送、治理/SPDX/REUSE/typos/CI、pnpm+Turbo+go.work 工作区、本地 Postgres compose、Go Echo `servicekit`、TS Elysia `service-kit`、OpenAPI 3.1 契约（announcements/updates/downloads/security/news/analytics）与 TS/Go 代码生成、旧服务兼容契约 `docs/compat/legacy-contracts.md`。
 - 2026-12-31：并行推进 M1–M3 首轮：`apps/gateway`（路由分类/门禁/限流/反向代理）、`apps/announcements`（公告服务核心：旧兼容 + v1 定向/多语言/修订/管理 API/存储）、`apps/updates`（更新核心：通道/版本/制品/分发计划/稳定分桶/推荐解析/强更与修复包门控/撤回/复核/legacy 更新 API/管理 API）。
+- 2027-01-01：完成 **M1** `apps/gateway`（分类/门禁/按路由类限流与超时/反向代理，173 项测试）、**M2 核心** `apps/announcements`（旧接口兼容、v1 定向/多语言/修订、安全 Markdown、管理 API If-Match/审计、内存+Postgres 仓储，80 项测试）、**M3 核心** `apps/updates`（通道/版本/制品/分发计划/稳定分桶/推荐解析/强更与修复包门控/撤回/复核/legacy `/latest` 与下载目录/管理 API，92 项测试）。Webhook/发布编排、stats API 为 501 桩，留待 M4/M6。
 - 待办：`assets`、`mirrors`、`security`、`analytics`、`news` + `news-pipeline`、Oxynote 同步 worker、发布编排插件（GitHub Webhook）、统计与 RBAC、生产部署与切换。
 
 ### 交付现状（供后续子代理定位）

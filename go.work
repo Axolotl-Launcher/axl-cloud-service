@@ -5,6 +5,7 @@ go 1.27.0
 
 use (
 	./apps/gateway
-	./packages/go/contracts
+	./apps/updates
 	./packages/go/servicekit
+	./packages/go/contracts
 )

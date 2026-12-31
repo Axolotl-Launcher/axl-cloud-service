@@ -1,0 +1,14 @@
+{
+  "name": "@axl-cloud/updates",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "dev": "go run ./cmd/updates",
+    "build": "go build -o dist/bin/ ./cmd/updates",
+    "lint": "go vet ./...",
+    "test": "go test -race ./...",
+    "check": "go vet ./... && go test -race ./...",
+    "db:migrate": "go run ./cmd/updates migrate"
+  }
+}
