@@ -242,7 +242,8 @@ axl-cloud-service/
 - 2027-01-01：本地内存存储全栈冒烟通过（gateway + 8 个服务同机启动，经网关走通公告创建/发布/旧兼容与 v1 定向、更新检查与旧 `/latest`、安全公告/规则/签名 feed、新闻发布/读取、镜像创建、`/dist` 404、405 + Allow、统计事件聚合与 raw 权限；全部断言通过）。
 - 2027-01-01：Docker 就绪后启用真实 Postgres 18 集成测试，修复暴露的问题：Go 各服务 goose 版本表按 schema 隔离（`<schema>.goose_db_version`）并预建 schema；`security` 的 `references` 保留字列改为 `reference_urls`；`news` advisory lock key 去除 NUL 字节、可空字段改用显式 NULL 参数；`announcements` Postgres 仓库 JSONB 参数改用 `tx.json(...)` 避免双重编码。6 个 Go 服务 + announcements 的 Postgres 集成测试全部通过；CI 增加 Postgres 18 service 并在 `TEST_DATABASE_URL` 下运行测试。
 - 2027-01-01：完成 Oxynote 中台接入：启动开发实例（`oxynote-dev`，端口 8080，复用 `oxynote_data` 卷，`OXYNOTE_PUBLIC_URL=http://localhost:8080` 启用 MCP，默认账密）；实测 MCP OAuth（native 动态客户端 + PKCE + 同意 + token）与 `list_documents`/`get_document`；`announcements` 新增 Oxynote 同步 worker（MCP SSE 客户端、XML→Markdown、`<pre language="axl-announcement">` 元数据、默认分支=审批发布、创建/更新/撤回、通知修订语义、内部触发/状态端点与 CLI）；`docs/oxynote.md` 记录完整约定。
-- 待办/下一步：OIDC/Access JWT 角色映射替代静态令牌、把新增的管理/内部端点补进契约、Docker compose 镜像构建与全栈容器冒烟（当前 daemon 拉取基础镜像很慢）、生产切换演练（Cloudflare/DNS/备份/告警/下线旧服务）。
+- 2027-01-01：Docker 部署验证：修复 `deploy/compose.yaml` 的 Postgres 18 数据卷挂载路径（`/var/lib/postgresql`）；因 Docker Hub 基础镜像拉取极慢，使用本机交叉编译的 Linux Go 二进制 + 本地 `alpine` 构建本地镜像，配合 compose 覆盖文件跑通容器栈（Postgres 18 分角色初始化脚本、各服务独立 schema 与 `<schema>.goose_db_version`、网关经容器网络访问各服务、announcements 进程连容器内 Postgres 并完成 Oxynote 同步状态检查），25 项 compose 冒烟断言全部通过；`axl-cloud` 栈已清理，`oxynote-dev` 开发实例保留运行。
+- 待办/下一步：OIDC/Access JWT 角色映射替代静态令牌、把新增的管理/内部端点补进契约、生产环境用正常镜像仓库完成 `deploy/Dockerfile.*` 全量构建验证、生产切换演练（Cloudflare/DNS/备份/告警/下线旧服务）。
 
 ### 交付现状（供后续子代理定位）
 
