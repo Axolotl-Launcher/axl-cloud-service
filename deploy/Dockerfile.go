@@ -12,6 +12,10 @@ COPY packages/go/contracts ./packages/go/contracts
 COPY apps/${APP} ./apps/${APP}
 WORKDIR /src/apps/${APP}
 ENV GOWORK=off CGO_ENABLED=0
+# Module mirror for networks where proxy.golang.org is slow or blocked.
+ARG GOPROXY=https://goproxy.cn,direct
+ARG GOSUMDB=sum.golang.google.cn
+ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB}
 RUN go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/${APP}
 
 FROM gcr.io/distroless/static-debian12:nonroot
