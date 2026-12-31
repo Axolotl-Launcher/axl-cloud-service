@@ -233,4 +233,12 @@ axl-cloud-service/
 
 ## 10. 实施记录
 
-- 2026-12-31：完成规划归档；开始 M0。
+- 2026-12-31：完成规划归档；完成 **M0**（提交 `1d6d3271`）：SHA-256 仓库创建并推送、治理/SPDX/REUSE/typos/CI、pnpm+Turbo+go.work 工作区、本地 Postgres compose、Go Echo `servicekit`、TS Elysia `service-kit`、OpenAPI 3.1 契约（announcements/updates/downloads/security/news/analytics）与 TS/Go 代码生成、旧服务兼容契约 `docs/compat/legacy-contracts.md`。
+- 2026-12-31：并行推进 M1–M3 首轮：`apps/gateway`（路由分类/门禁/限流/反向代理）、`apps/announcements`（公告服务核心：旧兼容 + v1 定向/多语言/修订/管理 API/存储）、`apps/updates`（更新核心：通道/版本/制品/分发计划/稳定分桶/推荐解析/强更与修复包门控/撤回/复核/legacy 更新 API/管理 API）。
+- 待办：`assets`、`mirrors`、`security`、`analytics`、`news` + `news-pipeline`、Oxynote 同步 worker、发布编排插件（GitHub Webhook）、统计与 RBAC、生产部署与切换。
+
+### 交付现状（供后续子代理定位）
+
+- 契约源：`packages/contracts/spec/*.yaml`；生成物：`packages/contracts/src/generated/*.ts`、`packages/go/contracts/gen/*.gen.go`；生成脚本 `packages/contracts/scripts/generate.ts`（`--check` 防漂移）。
+- 共享基架：`packages/go/servicekit`（Echo v5，含 `ratelimit`/`etag`/`httprange` 子包）；`packages/ts/service-kit`（Elysia，`createService`、错误包、ETag/CORS/鉴权/限流/指标/OpenAPI）。
+- 根命令：`pnpm check`（契约检查 + 全部包 check）、`pnpm build`、`pnpm test`、`pnpm run repo:spdx`、`pnpm run fmt:check`、`pnpm run repo:lint`；`reuse lint` 与 `typos` 已通过。
