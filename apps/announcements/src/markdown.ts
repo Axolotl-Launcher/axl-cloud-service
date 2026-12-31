@@ -266,11 +266,57 @@ function renderInline(input: string, context: RenderContext, allowLinks: boolean
       }
     }
 
+    if (ch === "&") {
+      const entity = decodeEntityAt(input, index);
+      if (entity !== undefined) {
+        output += escapeHtml(entity.text);
+        index += entity.length;
+        continue;
+      }
+    }
+
     output += escapeHtml(ch);
     index += 1;
   }
 
   return output;
+}
+
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+};
+
+const HTML_ENTITY_RE = /^&(?:#([0-9]{1,7})|#[xX]([0-9A-Fa-f]{1,6})|([A-Za-z][A-Za-z0-9]{1,15}));/;
+
+function decodeEntityAt(
+  input: string,
+  index: number,
+): { text: string; length: number } | undefined {
+  const match = HTML_ENTITY_RE.exec(input.slice(index));
+  if (match === null) return undefined;
+  const decimal = match[1];
+  const hexadecimal = match[2];
+  const named = match[3];
+  if (named !== undefined) {
+    const value = NAMED_HTML_ENTITIES[named];
+    return value === undefined ? undefined : { text: value, length: match[0].length };
+  }
+  const codePoint =
+    decimal !== undefined ? Number.parseInt(decimal, 10) : Number.parseInt(hexadecimal ?? "", 16);
+  if (
+    !Number.isFinite(codePoint) ||
+    codePoint <= 0 ||
+    codePoint > 0x10ffff ||
+    (codePoint >= 0xd800 && codePoint <= 0xdfff)
+  ) {
+    return undefined;
+  }
+  return { text: String.fromCodePoint(codePoint), length: match[0].length };
 }
 
 function isEscaped(input: string, index: number): boolean {

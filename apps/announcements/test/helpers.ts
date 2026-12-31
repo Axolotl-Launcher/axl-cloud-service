@@ -12,6 +12,7 @@ import type {
   Targeting,
   Translation,
 } from "../src/model.ts";
+import type { OxynoteSyncController } from "../src/oxynote-sync.ts";
 import type { AnnouncementRepository } from "../src/repository.ts";
 import type { RecommendedVersionResolver } from "../src/resolver.ts";
 
@@ -51,6 +52,7 @@ export interface HarnessOptions {
   resolver?: RecommendedVersionResolver;
   adminToken?: string | undefined;
   clock?: TestClock;
+  oxynoteSync?: OxynoteSyncController;
 }
 
 export interface Harness {
@@ -103,6 +105,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     now: () => clock.now(),
     logger: silentLogger(),
     openapi: { enabled: false },
+    oxynoteSync: options.oxynoteSync,
   });
   return { app, repo, clock, adminToken };
 }

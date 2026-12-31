@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { AnnouncementRecord, AuditEntry, AuditAction } from "./model.ts";
+import type { AnnouncementRecord, AuditEntry, AuditAction, Source } from "./model.ts";
+import { buildNewOxynoteRecord, planOxynoteUpdate } from "./oxynote-change.ts";
 import {
   applyAdminListQuery,
   cloneAnnouncementRecord,
@@ -14,6 +15,8 @@ import {
   type DeleteResult,
   type MutationOptions,
   type PublishResult,
+  type SaveOxynoteInput,
+  type SaveOxynoteResult,
   type UpdateAnnouncementInput,
   type UpdateResult,
   type WithdrawResult,
@@ -242,6 +245,71 @@ export class MemoryRepository implements AnnouncementRepository {
       kind: "ok",
       announcement: cloneAnnouncementRecord(updated),
       before: cloneAnnouncementRecord(current),
+    };
+  }
+
+  async findBySourceRef(sourceRef: string): Promise<AnnouncementRecord | null> {
+    for (const record of this.records.values()) {
+      if (record.source_ref === sourceRef) return cloneAnnouncementRecord(record);
+    }
+    return null;
+  }
+
+  async listBySource(source: Source): Promise<AnnouncementRecord[]> {
+    return [...this.records.values()]
+      .filter((record) => record.source === source)
+      .map(cloneAnnouncementRecord);
+  }
+
+  async saveOxynote(input: SaveOxynoteInput): Promise<SaveOxynoteResult> {
+    let existing: AnnouncementRecord | undefined;
+    for (const record of this.records.values()) {
+      if (record.source_ref === input.source_ref) {
+        existing = record;
+        break;
+      }
+    }
+    if (existing === undefined) {
+      const id = this.generateId();
+      if (id === "" || this.records.has(id)) {
+        throw new Error("Unable to allocate a unique announcement identifier");
+      }
+      const desired = {
+        placements: input.placements,
+        priority: input.priority,
+        type: input.type,
+        default_lang: input.default_lang,
+        targeting: input.targeting,
+        starts_at: input.starts_at,
+        ends_at: input.ends_at,
+        translations: input.translations,
+      };
+      const created = buildNewOxynoteRecord(id, input.source_ref, desired, input.now);
+      this.records.set(id, created);
+      this.appendAudit("create", id, input.actor, null, created, input.request_id, input.now);
+      return { kind: "created", announcement: cloneAnnouncementRecord(created) };
+    }
+    if (existing.source !== "oxynote") {
+      throw new Error("source_ref is owned by a non-oxynote announcement");
+    }
+    const plan = planOxynoteUpdate(existing, input, input.now);
+    if (!plan.changed || plan.next === null) {
+      return { kind: "unchanged", announcement: cloneAnnouncementRecord(existing) };
+    }
+    this.records.set(existing.id, plan.next);
+    this.appendAudit(
+      "update",
+      existing.id,
+      input.actor,
+      existing,
+      plan.next,
+      input.request_id,
+      input.now,
+    );
+    return {
+      kind: "updated",
+      announcement: cloneAnnouncementRecord(plan.next),
+      before: cloneAnnouncementRecord(existing),
     };
   }
 

@@ -6,6 +6,13 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { MemoryRepository } from "./memory-repository.ts";
 import { runMigrations } from "./migrate.ts";
+import { OxynoteClient } from "./oxynote-client.ts";
+import { startOxynoteSyncScheduler } from "./oxynote-schedule.ts";
+import {
+  DisabledOxynoteSyncController,
+  OxynoteSyncRunner,
+  type OxynoteSyncController,
+} from "./oxynote-sync.ts";
 import { PostgresRepository } from "./postgres-repository.ts";
 import type { AnnouncementRepository } from "./repository.ts";
 import {
@@ -51,18 +58,56 @@ export async function main(env: EnvSource = process.env): Promise<void> {
         })
       : new UnavailableRecommendedVersionResolver();
 
+  const oxynoteEnabled = config.oxynoteMcpUrl !== undefined && config.oxynoteMcpToken !== undefined;
+  let oxynoteSync: OxynoteSyncController;
+  if (oxynoteEnabled) {
+    const client = new OxynoteClient({
+      url: config.oxynoteMcpUrl ?? "",
+      token: config.oxynoteMcpToken ?? "",
+      timeoutMs: config.oxynoteSyncTimeoutMs,
+    });
+    oxynoteSync = new OxynoteSyncRunner({
+      repo,
+      client,
+      tag: config.oxynoteAnnouncementTag,
+      intervalSeconds: config.oxynoteSyncIntervalSeconds,
+    });
+  } else {
+    oxynoteSync = new DisabledOxynoteSyncController(
+      config.oxynoteSyncIntervalSeconds,
+      config.oxynoteAnnouncementTag,
+    );
+  }
+
   const app = createApp({
     repo,
     resolver,
     adminToken: config.adminToken,
     logger,
     version: config.serviceVersion,
+    oxynoteSync,
   });
 
   app.listen({ hostname: config.host, port: config.port });
   const listeningPort = app.server?.port ?? config.port;
   logger.info("server_listening", { host: config.host, port: listeningPort });
-  installShutdown(app, { logger });
+
+  const scheduler = startOxynoteSyncScheduler({
+    controller: oxynoteSync,
+    enabled: oxynoteEnabled,
+    syncOnStart: config.oxynoteSyncOnStart,
+    intervalSeconds: config.oxynoteSyncIntervalSeconds,
+    logger,
+  });
+  installShutdown(
+    {
+      stop: (closeActiveConnections?: boolean) => {
+        scheduler.stop();
+        return app.stop(closeActiveConnections);
+      },
+    },
+    { logger },
+  );
 }
 
 if (import.meta.main) {

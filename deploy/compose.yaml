@@ -104,6 +104,11 @@ services:
       ADMIN_TOKEN: ${ANNOUNCEMENTS_ADMIN_TOKEN:?set ANNOUNCEMENTS_ADMIN_TOKEN}
       UPDATES_INTERNAL_URL: http://updates:8082
       UPDATES_INTERNAL_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      # Optional Oxynote content sync (MCP OAuth bearer token; see docs/oxynote.md).
+      OXYNOTE_MCP_URL: ${OXYNOTE_MCP_URL:-}
+      OXYNOTE_MCP_TOKEN: ${OXYNOTE_MCP_TOKEN:-}
+      OXYNOTE_ANNOUNCEMENT_TAG: ${OXYNOTE_ANNOUNCEMENT_TAG:-axl-announcement}
+      OXYNOTE_SYNC_INTERVAL: ${OXYNOTE_SYNC_INTERVAL:-60s}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       db:

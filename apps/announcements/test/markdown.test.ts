@@ -75,6 +75,11 @@ describe("markdown renderer", () => {
     expect(rendered.links).toEqual([]);
   });
 
+  test("decodes HTML entities in plain text before escaping output", () => {
+    const rendered = renderAnnouncementMarkdown("Tom &amp; Jerry &lt;3 &lt;b&gt;safe&lt;/b&gt;");
+    expect(rendered.html).toBe("<p>Tom &amp; Jerry &lt;3 &lt;b&gt;safe&lt;/b&gt;</p>");
+  });
+
   test("escapes attributes and text in links", () => {
     const rendered = renderAnnouncementMarkdown('[x](https://example.com/?a=1&b="2")');
     expect(rendered.html).toContain("&amp;b=");

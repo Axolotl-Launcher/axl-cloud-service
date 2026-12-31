@@ -13,6 +13,7 @@ import type {
   Targeting,
   Translation,
 } from "./model.ts";
+import type { OxynoteDesiredFields } from "./oxynote-change.ts";
 import { parseSemVer, satisfiesSemVerRange } from "./semver.ts";
 import { computeAnnouncementStatus } from "./status.ts";
 
@@ -98,6 +99,19 @@ export type WithdrawResult =
   | { kind: "conflict"; currentRevision: number }
   | { kind: "invalid_state"; status: StoredStatus };
 
+export interface SaveOxynoteInput extends OxynoteDesiredFields {
+  source_ref: string;
+  actor: string;
+  request_id: string | null;
+  now: string;
+  notifyOnEdit: boolean;
+}
+
+export type SaveOxynoteResult =
+  | { kind: "created"; announcement: AnnouncementRecord }
+  | { kind: "updated"; announcement: AnnouncementRecord; before: AnnouncementRecord }
+  | { kind: "unchanged"; announcement: AnnouncementRecord };
+
 export interface AnnouncementRepository {
   create(input: CreateAnnouncementInput): Promise<AnnouncementRecord>;
   get(id: string): Promise<AnnouncementRecord | null>;
@@ -107,6 +121,9 @@ export interface AnnouncementRepository {
   deleteDraft(id: string, options: MutationOptions): Promise<DeleteResult>;
   publish(id: string, options: MutationOptions): Promise<PublishResult>;
   withdraw(id: string, options: MutationOptions): Promise<WithdrawResult>;
+  findBySourceRef(sourceRef: string): Promise<AnnouncementRecord | null>;
+  listBySource(source: Source): Promise<AnnouncementRecord[]>;
+  saveOxynote(input: SaveOxynoteInput): Promise<SaveOxynoteResult>;
   listAudit(announcementId?: string): Promise<AuditEntry[]>;
   ping(): Promise<boolean>;
   close(): Promise<void>;
