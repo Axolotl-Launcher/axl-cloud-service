@@ -75,6 +75,24 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.RateLimits.SecurityAdmin != (RateLimit{RPS: 2, Burst: 20}) {
 		t.Errorf("SecurityAdmin default = %+v", cfg.RateLimits.SecurityAdmin)
 	}
+	if cfg.Analytics.InternalURL != "" {
+		t.Errorf("Analytics.InternalURL = %q, want empty default", cfg.Analytics.InternalURL)
+	}
+	if cfg.Analytics.ServiceToken != "" {
+		t.Errorf("Analytics.ServiceToken = %q, want empty default", cfg.Analytics.ServiceToken)
+	}
+	if cfg.Analytics.QueueSize != 1024 {
+		t.Errorf("Analytics.QueueSize = %d, want 1024", cfg.Analytics.QueueSize)
+	}
+	if cfg.Analytics.BatchSize != 100 {
+		t.Errorf("Analytics.BatchSize = %d, want 100", cfg.Analytics.BatchSize)
+	}
+	if cfg.Analytics.FlushInterval != time.Second {
+		t.Errorf("Analytics.FlushInterval = %s, want 1s", cfg.Analytics.FlushInterval)
+	}
+	if cfg.Analytics.Timeout != 3*time.Second {
+		t.Errorf("Analytics.Timeout = %s, want 3s", cfg.Analytics.Timeout)
+	}
 	if cfg.Proxy.ResponseHeaderTimeout != 10*time.Second {
 		t.Errorf("ResponseHeaderTimeout = %s", cfg.Proxy.ResponseHeaderTimeout)
 	}
@@ -127,6 +145,12 @@ func TestConfigFromLookupEnvDefaultsAndOverrides(t *testing.T) {
 			"GATEWAY_RATE_SECURITY_ADMIN_RPS":      "0.75",
 			"GATEWAY_RATE_ANNOUNCEMENTS_ADMIN_RPS": "0.25",
 			"GATEWAY_REQUEST_TIMEOUT":              "750ms",
+			"ANALYTICS_INTERNAL_URL":               "http://127.0.0.1:8099/",
+			"INTERNAL_SERVICE_TOKEN":               "analytics-internal-token",
+			"GATEWAY_ANALYTICS_QUEUE_SIZE":         "64",
+			"GATEWAY_ANALYTICS_BATCH_SIZE":         "20",
+			"GATEWAY_ANALYTICS_FLUSH_INTERVAL":     "250ms",
+			"GATEWAY_ANALYTICS_TIMEOUT":            "2s",
 		}
 		cfg, err := ConfigFromLookupEnv(mapLookup(env))
 		if err != nil {
@@ -191,6 +215,27 @@ func TestConfigFromLookupEnvDefaultsAndOverrides(t *testing.T) {
 		}
 		if cfg.RateLimits.AnnouncementsAdmin.Burst != DefaultRateLimits().AnnouncementsAdmin.Burst {
 			t.Errorf("AnnouncementsAdmin burst = %d, want default", cfg.RateLimits.AnnouncementsAdmin.Burst)
+		}
+		if cfg.Analytics.InternalURL != "http://127.0.0.1:8099/" {
+			t.Errorf("Analytics.InternalURL = %q", cfg.Analytics.InternalURL)
+		}
+		if cfg.Analytics.ServiceToken != "analytics-internal-token" {
+			t.Errorf("Analytics.ServiceToken = %q", cfg.Analytics.ServiceToken)
+		}
+		if cfg.ServiceKit.ServiceToken != "analytics-internal-token" {
+			t.Errorf("ServiceKit.ServiceToken = %q", cfg.ServiceKit.ServiceToken)
+		}
+		if cfg.Analytics.QueueSize != 64 {
+			t.Errorf("Analytics.QueueSize = %d", cfg.Analytics.QueueSize)
+		}
+		if cfg.Analytics.BatchSize != 20 {
+			t.Errorf("Analytics.BatchSize = %d", cfg.Analytics.BatchSize)
+		}
+		if cfg.Analytics.FlushInterval != 250*time.Millisecond {
+			t.Errorf("Analytics.FlushInterval = %s", cfg.Analytics.FlushInterval)
+		}
+		if cfg.Analytics.Timeout != 2*time.Second {
+			t.Errorf("Analytics.Timeout = %s", cfg.Analytics.Timeout)
 		}
 	})
 
@@ -269,6 +314,20 @@ func TestConfigFromLookupEnvErrors(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
+		{name: "analytics url without scheme", env: map[string]string{"ANALYTICS_INTERNAL_URL": "127.0.0.1:8087"}},
+		{name: "analytics url with ftp scheme", env: map[string]string{"ANALYTICS_INTERNAL_URL": "ftp://127.0.0.1:8087"}},
+		{name: "analytics url with credentials", env: map[string]string{"ANALYTICS_INTERNAL_URL": "http://user:{{PASSWORD_yl2y87ty}}@127.0.0.1:8087"}},
+		{name: "analytics url with query", env: map[string]string{"ANALYTICS_INTERNAL_URL": "http://127.0.0.1:8087/?x=1"}},
+		{name: "analytics queue zero", env: map[string]string{"GATEWAY_ANALYTICS_QUEUE_SIZE": "0"}},
+		{name: "analytics queue not int", env: map[string]string{"GATEWAY_ANALYTICS_QUEUE_SIZE": "big"}},
+		{name: "analytics batch zero", env: map[string]string{"GATEWAY_ANALYTICS_BATCH_SIZE": "0"}},
+		{name: "analytics batch too large", env: map[string]string{"GATEWAY_ANALYTICS_BATCH_SIZE": "501"}},
+		{name: "analytics batch not int", env: map[string]string{"GATEWAY_ANALYTICS_BATCH_SIZE": "1.5"}},
+		{name: "analytics flush zero", env: map[string]string{"GATEWAY_ANALYTICS_FLUSH_INTERVAL": "0s"}},
+		{name: "analytics flush negative", env: map[string]string{"GATEWAY_ANALYTICS_FLUSH_INTERVAL": "-1s"}},
+		{name: "analytics flush invalid", env: map[string]string{"GATEWAY_ANALYTICS_FLUSH_INTERVAL": "often"}},
+		{name: "analytics timeout zero", env: map[string]string{"GATEWAY_ANALYTICS_TIMEOUT": "0s"}},
+		{name: "analytics timeout invalid", env: map[string]string{"GATEWAY_ANALYTICS_TIMEOUT": "never"}},
 		{name: "invalid request timeout unit", env: map[string]string{"GATEWAY_REQUEST_TIMEOUT": "soon"}},
 		{name: "zero request timeout", env: map[string]string{"GATEWAY_REQUEST_TIMEOUT": "0s"}},
 		{name: "negative request timeout", env: map[string]string{"GATEWAY_REQUEST_TIMEOUT": "-1s"}},
@@ -318,6 +377,12 @@ func TestConfigValidateRejectsBadProxyAndLimits(t *testing.T) {
 		{name: "zero idle conns", mutate: func(c *Config) { c.Proxy.MaxIdleConns = 0 }},
 		{name: "zero request timeout", mutate: func(c *Config) { c.RequestTimeout = 0 }},
 		{name: "negative request timeout", mutate: func(c *Config) { c.RequestTimeout = -time.Second }},
+		{name: "invalid analytics url", mutate: func(c *Config) { c.Analytics.InternalURL = "not-a-url" }},
+		{name: "analytics queue zero", mutate: func(c *Config) { c.Analytics.QueueSize = 0 }},
+		{name: "analytics batch zero", mutate: func(c *Config) { c.Analytics.BatchSize = 0 }},
+		{name: "analytics batch too large", mutate: func(c *Config) { c.Analytics.BatchSize = 501 }},
+		{name: "analytics flush zero", mutate: func(c *Config) { c.Analytics.FlushInterval = 0 }},
+		{name: "analytics timeout negative", mutate: func(c *Config) { c.Analytics.Timeout = -time.Second }},
 		{name: "zero burst", mutate: func(c *Config) { c.RateLimits.NewsPublic.Burst = 0 }},
 		{name: "nan rps", mutate: func(c *Config) { c.RateLimits.NewsPublic.RPS = math.NaN() }},
 		{name: "negative rps", mutate: func(c *Config) { c.RateLimits.NewsPublic.RPS = -1 }},

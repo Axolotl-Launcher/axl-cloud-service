@@ -1,0 +1,24 @@
+{
+  "name": "@axl-cloud/news-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "build": "bun build ./src/index.ts --target bun --outfile dist/index.js",
+    "lint": "oxlint src test",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "bun test",
+    "check": "tsc -p tsconfig.json && bun test",
+    "sync": "bun run src/cli.ts sync"
+  },
+  "dependencies": {
+    "@axl-cloud/service-kit": "workspace:*",
+    "elysia": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -19,6 +19,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -42,10 +43,11 @@ const (
 
 // options holds overrides applied on top of a Config.
 type options struct {
-	logger     *slog.Logger
-	rateLimits *RateLimits
-	proxy      *ProxyConfig
-	clock      func() time.Time
+	logger                  *slog.Logger
+	rateLimits              *RateLimits
+	proxy                   *ProxyConfig
+	clock                   func() time.Time
+	analyticsWorkerDisabled bool
 }
 
 // Option customizes App construction.
@@ -78,6 +80,16 @@ func WithProxyConfig(proxy ProxyConfig) Option {
 	}
 }
 
+// WithoutAnalyticsWorker disables the background analytics emitter goroutine.
+// Events still enqueue (and drop when the queue is full) but are only
+// delivered by FlushAnalytics or Close. Intended for deterministic tests.
+func WithoutAnalyticsWorker() Option {
+	return func(o *options) error {
+		o.analyticsWorkerDisabled = true
+		return nil
+	}
+}
+
 // WithRateLimitClock injects the clock used by the token-bucket limiters. It
 // is primarily intended for deterministic tests.
 func WithRateLimitClock(now func() time.Time) Option {
@@ -105,6 +117,8 @@ type App struct {
 	rateLimitDisabled bool
 	rateLimited       map[string]echo.HandlerFunc
 	cloudflareGuarded echo.HandlerFunc
+	analytics         *analyticsEmitter
+	closeOnce         sync.Once
 }
 
 // New validates cfg, applies opts and builds the per-upstream reverse proxies
@@ -209,6 +223,24 @@ func New(cfg Config, opts ...Option) (*App, error) {
 		}
 	}
 
+	analyticsToken := strings.TrimSpace(cfg.Analytics.ServiceToken)
+	if analyticsToken == "" {
+		analyticsToken = strings.TrimSpace(cfg.ServiceKit.ServiceToken)
+	}
+	if strings.TrimSpace(cfg.Analytics.InternalURL) != "" {
+		if analyticsToken == "" {
+			logger.Warn("gateway analytics emitter disabled: ANALYTICS_INTERNAL_URL is set but INTERNAL_SERVICE_TOKEN is empty",
+				"analytics_internal_url", strings.TrimSpace(cfg.Analytics.InternalURL),
+			)
+		} else {
+			emitter, err := newAnalyticsEmitter(cfg.Analytics, analyticsToken, logger, o.analyticsWorkerDisabled)
+			if err != nil {
+				return nil, fmt.Errorf("gateway: analytics emitter: %w", err)
+			}
+			a.analytics = emitter
+		}
+	}
+
 	return a, nil
 }
 
@@ -241,6 +273,41 @@ func (a *App) CloseIdleConnections() {
 	}
 }
 
+// Close stops the analytics worker, flushes pending events with the configured
+// analytics timeout, and closes idle upstream connections. It is idempotent
+// and best-effort; analytics delivery failures are logged and counted but do
+// not fail shutdown.
+func (a *App) Close() error {
+	if a == nil {
+		return nil
+	}
+	a.closeOnce.Do(func() {
+		if a.analytics != nil {
+			a.analytics.close()
+		}
+		a.CloseIdleConnections()
+	})
+	return nil
+}
+
+// AnalyticsStats returns the current analytics emitter counters.
+func (a *App) AnalyticsStats() AnalyticsStats {
+	if a == nil {
+		return AnalyticsStats{}
+	}
+	return a.analytics.stats()
+}
+
+// FlushAnalytics sends all currently queued analytics events. When the
+// background worker is enabled the request is handled by the worker; with
+// WithoutAnalyticsWorker it drains the queue synchronously.
+func (a *App) FlushAnalytics(ctx context.Context) error {
+	if a == nil || a.analytics == nil {
+		return nil
+	}
+	return a.analytics.flush(ctx)
+}
+
 // RouteClassResolver derives the gateway route class from the request path and
 // method for servicekit access logs and metrics.
 func RouteClassResolver(c *echo.Context) string {
@@ -259,11 +326,47 @@ func RouteClassResolver(c *echo.Context) string {
 }
 
 // Handle classifies the request, applies the per-class request timeout and
-// gates, and proxies to the owning upstream. Streaming classes
-// (assets.download and downloads.public) never receive a request-context
-// deadline; every other path, including 404/405 handling, is bounded by
-// cfg.RequestTimeout.
+// gates, proxies to the owning upstream, and emits one analytics access event
+// when analytics emission is enabled. Streaming classes (assets.download and
+// downloads.public) never receive a request-context deadline; every other
+// path, including 404/405 handling, is bounded by cfg.RequestTimeout.
 func (a *App) Handle(c *echo.Context) error {
+	if a.analytics == nil {
+		return a.handle(c)
+	}
+	return a.handleWithAnalytics(c)
+}
+
+func (a *App) handleWithAnalytics(c *echo.Context) error {
+	start := time.Now()
+	req := c.Request()
+	var result routes.Result
+	if req != nil && req.URL != nil {
+		result = routes.Classify(req.Method, req.URL.Path)
+	}
+	event := buildAnalyticsEvent(c, req, result, start)
+
+	original := c.Response()
+	counter := &countingResponseWriter{ResponseWriter: original}
+	c.SetResponse(counter)
+	defer c.SetResponse(original)
+
+	err := a.handle(c)
+	if err != nil {
+		servicekit.WriteError(c, err)
+	}
+
+	status := counter.statusCode()
+	event.Status = status
+	event.Bytes = counter.bytes
+	event.LatencyMS = elapsedMillis(start)
+	event.Outcome = analyticsOutcome(status)
+	event.ErrorCode = truncateUTF8(servicekit.ErrorCode(c), maxErrorCodeLen)
+	a.analytics.enqueue(event)
+	return nil
+}
+
+func (a *App) handle(c *echo.Context) error {
 	req := c.Request()
 	if req == nil || req.URL == nil {
 		return servicekit.NotFound("not_found", "route not found")

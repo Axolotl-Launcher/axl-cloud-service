@@ -1,0 +1,294 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Production topology for the Axolotl cloud ecosystem.
+# Copy deploy/.env.example to deploy/.env and fill in secrets before running:
+#   docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+name: axl-cloud
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-go-service: &go-service
+  restart: unless-stopped
+  logging: *default-logging
+  networks: [edge]
+
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    networks: [edge]
+    environment:
+      POSTGRES_DB: axl_cloud
+      POSTGRES_USER: axl
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      AXL_DB_PASSWORD: ${AXL_DB_PASSWORD:?set AXL_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U axl -d axl_cloud"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    networks: [edge]
+    depends_on:
+      gateway:
+        condition: service_started
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      AXL_SITE_ADDRESS: ${AXL_SITE_ADDRESS:-:80}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  gateway:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.go
+      args:
+        APP: gateway
+    image: ${AXL_REGISTRY:-axl}/gateway:${AXL_TAG:-local}
+    environment:
+      SERVICE_NAME: axl-gateway
+      HTTP_ADDR: ":8080"
+      INTERNAL_ADDR: ":9090"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-172.28.0.0/16,127.0.0.0/8}
+      GATEWAY_UPSTREAM_ANNOUNCEMENTS: http://announcements:8081
+      GATEWAY_UPSTREAM_UPDATES: http://updates:8082
+      GATEWAY_UPSTREAM_ASSETS: http://assets:8083
+      GATEWAY_UPSTREAM_MIRRORS: http://mirrors:8084
+      GATEWAY_UPSTREAM_SECURITY: http://security:8085
+      GATEWAY_UPSTREAM_NEWS: http://news:8086
+      GATEWAY_UPSTREAM_ANALYTICS: http://analytics:8087
+      GATEWAY_CLOUDFLARE_ONLY: ${GATEWAY_CLOUDFLARE_ONLY:-true}
+      GATEWAY_REQUEST_TIMEOUT: ${GATEWAY_REQUEST_TIMEOUT:-15s}
+      ANALYTICS_INTERNAL_URL: http://analytics:8087
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set INTERNAL_SERVICE_TOKEN}
+    depends_on: [announcements, updates, assets, mirrors, security, news, analytics]
+
+  announcements:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.bun
+      args:
+        APP: announcements
+    image: ${AXL_REGISTRY:-axl}/announcements:${AXL_TAG:-local}
+    environment:
+      PORT: "8081"
+      DATABASE_URL: postgres://announcements:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      UPDATES_INTERNAL_URL: http://updates:8082
+      UPDATES_INTERNAL_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+      updates:
+        condition: service_started
+
+  updates:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.go
+      args:
+        APP: updates
+    image: ${AXL_REGISTRY:-axl}/updates:${AXL_TAG:-local}
+    environment:
+      SERVICE_NAME: axl-updates
+      UPDATES_HTTP_ADDR: ":8082"
+      INTERNAL_ADDR: ":9092"
+      DATABASE_URL: postgres://updates:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?set GITHUB_WEBHOOK_SECRET}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPO: ${GITHUB_REPO:-Axolotl-Launcher/Axolotl}
+      PUBLIC_DIST_BASE_URL: ${PUBLIC_DIST_BASE_URL:-https://dist.axlmc.org}
+      MIRRORS_PUBLIC_BASE_URL: ${MIRRORS_PUBLIC_BASE_URL:-https://api.axlmc.org}
+      UPDATES_HELP_URL: ${UPDATES_HELP_URL:-https://www.axlmc.org/download}
+      ASSETS_INTERNAL_URL: http://assets:8083
+      TRUSTED_PROXY_CIDRS: 172.28.0.0/16,127.0.0.0/8
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+      assets:
+        condition: service_started
+
+  assets:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.go
+      args:
+        APP: assets
+    image: ${AXL_REGISTRY:-axl}/assets:${AXL_TAG:-local}
+    environment:
+      SERVICE_NAME: axl-assets
+      ASSETS_HTTP_ADDR: ":8083"
+      INTERNAL_ADDR: ":9093"
+      DATABASE_URL: postgres://assets:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      DIST_ROOT: /data/dist
+      ASSETS_CLOUDFLARE_ONLY: ${ASSETS_CLOUDFLARE_ONLY:-true}
+      ASSETS_ALLOW_REVOKED_DOWNLOADS: ${ASSETS_ALLOW_REVOKED_DOWNLOADS:-false}
+      GITHUB_REPO: ${GITHUB_REPO:-Axolotl-Launcher/Axolotl}
+      TRUSTED_PROXY_CIDRS: 172.28.0.0/16,127.0.0.0/8
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - distdata:/data/dist
+    depends_on:
+      db:
+        condition: service_healthy
+
+  mirrors:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.go
+      args:
+        APP: mirrors
+    image: ${AXL_REGISTRY:-axl}/mirrors:${AXL_TAG:-local}
+    environment:
+      SERVICE_NAME: axl-mirrors
+      MIRRORS_HTTP_ADDR: ":8084"
+      INTERNAL_ADDR: ":9094"
+      DATABASE_URL: postgres://mirrors:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      UPDATES_INTERNAL_URL: http://updates:8082
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      MIRROR_MANIFEST_SIGNING_KEY: ${MIRROR_MANIFEST_SIGNING_KEY:-}
+      MIRROR_MANIFEST_KEY_ID: ${MIRROR_MANIFEST_KEY_ID:-mirrors-v1}
+      MIRRORS_CLIENT_GEO_RULES: ${MIRRORS_CLIENT_GEO_RULES:-[]}
+      TRUSTED_PROXY_CIDRS: 172.28.0.0/16,127.0.0.0/8
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+      updates:
+        condition: service_started
+
+  security:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.go
+      args:
+        APP: security
+    image: ${AXL_REGISTRY:-axl}/security:${AXL_TAG:-local}
+    environment:
+      SERVICE_NAME: axl-security
+      SECURITY_HTTP_ADDR: ":8085"
+      INTERNAL_ADDR: ":9095"
+      DATABASE_URL: postgres://security:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      SECURITY_SIGNING_KEY: ${SECURITY_SIGNING_KEY:?set SECURITY_SIGNING_KEY}
+      SECURITY_KEY_ID: ${SECURITY_KEY_ID:-prod-1}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  analytics:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.go
+      args:
+        APP: analytics
+    image: ${AXL_REGISTRY:-axl}/analytics:${AXL_TAG:-local}
+    environment:
+      SERVICE_NAME: axl-analytics
+      ANALYTICS_HTTP_ADDR: ":8087"
+      INTERNAL_ADDR: ":9097"
+      DATABASE_URL: postgres://analytics:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      ANALYTICS_RAW_TOKEN: ${ANALYTICS_RAW_TOKEN:-}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      ANALYTICS_IP_HASH_SECRET: ${ANALYTICS_IP_HASH_SECRET:?set ANALYTICS_IP_HASH_SECRET}
+      ANALYTICS_RAW_RETENTION_DAYS: ${ANALYTICS_RAW_RETENTION_DAYS:-14}
+      TRUSTED_PROXY_CIDRS: 172.28.0.0/16,127.0.0.0/8
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  news:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.go
+      args:
+        APP: news
+    image: ${AXL_REGISTRY:-axl}/news:${AXL_TAG:-local}
+    environment:
+      SERVICE_NAME: axl-news
+      NEWS_HTTP_ADDR: ":8086"
+      INTERNAL_ADDR: ":9096"
+      DATABASE_URL: postgres://news:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      NEWS_PUBLIC_BASE_URL: ${NEWS_PUBLIC_BASE_URL:-https://api.axlmc.org}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  news-pipeline:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.bun
+      args:
+        APP: news-pipeline
+    image: ${AXL_REGISTRY:-axl}/news-pipeline:${AXL_TAG:-local}
+    environment:
+      PORT: "8088"
+      NEWS_INTERNAL_URL: http://news:8086
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      NEWS_SYNC_INTERVAL: ${NEWS_SYNC_INTERVAL:-15m}
+      NEWS_TRANSLATOR: ${NEWS_TRANSLATOR:-openai-compatible}
+      NEWS_TRANSLATOR_BASE_URL: ${NEWS_TRANSLATOR_BASE_URL:-}
+      NEWS_TRANSLATOR_API_KEY: ${NEWS_TRANSLATOR_API_KEY:-}
+      NEWS_TRANSLATOR_MODEL: ${NEWS_TRANSLATOR_MODEL:-}
+      NEWS_TRANSLATOR_PROMPT_VERSION: ${NEWS_TRANSLATOR_PROMPT_VERSION:-zh-CN-v1}
+      NEWS_MAX_ARTICLES_PER_RUN: ${NEWS_MAX_ARTICLES_PER_RUN:-10}
+      NEWS_STATE_PATH: /data/state.json
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - pipeline_state:/data
+    depends_on:
+      news:
+        condition: service_started
+
+volumes:
+  pgdata:
+  distdata:
+  caddy_data:
+  caddy_config:
+  pipeline_state:

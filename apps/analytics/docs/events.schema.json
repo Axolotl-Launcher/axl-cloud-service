@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.axlmc.org/schemas/analytics-events.v1.json",
+  "$comment": "SPDX-FileCopyrightText: 2026 Axolotl Team | SPDX-License-Identifier: AGPL-3.0-or-later",
+  "title": "Analytics ingest batch",
+  "description": "Internal event batch accepted by POST /internal/events. Unknown fields are ignored, overlong strings are truncated by the service, and events failing validation are counted as rejected without failing the batch.",
+  "type": "object",
+  "required": ["events"],
+  "additionalProperties": true,
+  "properties": {
+    "events": {
+      "type": "array",
+      "maxItems": 500,
+      "items": { "$ref": "#/$defs/Event" }
+    }
+  },
+  "$defs": {
+    "Event": {
+      "type": "object",
+      "required": ["occurred_at", "route_class"],
+      "additionalProperties": true,
+      "properties": {
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC3339 timestamp of the event. Must not be older than ANALYTICS_MAX_EVENT_AGE_DAYS or more than 24 hours in the future."
+        },
+        "service": { "type": "string", "maxLength": 64 },
+        "route_class": {
+          "type": "string",
+          "enum": [
+            "update_check",
+            "download_resolve",
+            "download_fetch",
+            "security_fetch",
+            "announcement_fetch",
+            "news_fetch",
+            "admin",
+            "webhook",
+            "other"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["ok", "not_modified", "invalid", "rejected", "rate_limited", "error"],
+          "default": "ok"
+        },
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "latency_ms": { "type": "number", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "source": { "type": "string", "maxLength": 64 },
+        "launcher_version": { "type": "string", "maxLength": 64 },
+        "channel": { "type": "string", "maxLength": 32 },
+        "platform": { "type": "string", "maxLength": 32 },
+        "arch": { "type": "string", "maxLength": 32 },
+        "package_kind": { "type": "string", "maxLength": 64 },
+        "priority": { "type": "boolean" },
+        "user_agent": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Raw user agent, stored restricted and retained only for ANALYTICS_RAW_RETENTION_DAYS."
+        },
+        "client_ip": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Raw client IP, stored restricted and retained only for ANALYTICS_RAW_RETENTION_DAYS. Normalized and hashed per UTC day."
+        },
+        "install_id": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Hashed immediately with the daily install key; the raw value is never stored."
+        },
+        "request_id": { "type": "string", "maxLength": 128 },
+        "upstream": { "type": "string", "maxLength": 64 },
+        "error_code": { "type": "string", "maxLength": 64 },
+        "inconsistency_reasons": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "maxLength": 64 }
+        }
+      }
+    }
+  }
+}

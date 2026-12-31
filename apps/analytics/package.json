@@ -1,0 +1,14 @@
+{
+  "name": "@axl-cloud/analytics",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "dev": "go run ./cmd/analytics",
+    "build": "go build -o dist/bin/ ./cmd/analytics",
+    "lint": "go vet ./...",
+    "test": "go test -race ./...",
+    "check": "go vet ./... && go test -race ./...",
+    "db:migrate": "go run ./cmd/analytics migrate"
+  }
+}

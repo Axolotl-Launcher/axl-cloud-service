@@ -4,7 +4,12 @@
 go 1.27.0
 
 use (
+	./apps/analytics
+	./apps/assets
 	./apps/gateway
+	./apps/mirrors
+	./apps/news
+	./apps/security
 	./apps/updates
 	./packages/go/servicekit
 	./packages/go/contracts

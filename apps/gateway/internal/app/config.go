@@ -30,6 +30,12 @@ const (
 	envUpstreamSecurity      = "GATEWAY_UPSTREAM_SECURITY"
 	envUpstreamNews          = "GATEWAY_UPSTREAM_NEWS"
 	envUpstreamAnalytics     = "GATEWAY_UPSTREAM_ANALYTICS"
+
+	envAnalyticsInternalURL   = "ANALYTICS_INTERNAL_URL"
+	envAnalyticsQueueSize     = "GATEWAY_ANALYTICS_QUEUE_SIZE"
+	envAnalyticsBatchSize     = "GATEWAY_ANALYTICS_BATCH_SIZE"
+	envAnalyticsFlushInterval = "GATEWAY_ANALYTICS_FLUSH_INTERVAL"
+	envAnalyticsTimeout       = "GATEWAY_ANALYTICS_TIMEOUT"
 )
 
 // Default service configuration values.
@@ -46,7 +52,78 @@ const (
 	defaultSecurityUpstream      = "http://127.0.0.1:8085"
 	defaultNewsUpstream          = "http://127.0.0.1:8086"
 	defaultAnalyticsUpstream     = "http://127.0.0.1:8087"
+
+	// Defaults for gateway analytics event emission.
+	DefaultAnalyticsQueueSize     = 1024
+	DefaultAnalyticsBatchSize     = 100
+	DefaultAnalyticsFlushInterval = time.Second
+	DefaultAnalyticsTimeout       = 3 * time.Second
+	MaxAnalyticsBatchSize         = 500
 )
+
+// AnalyticsConfig configures non-blocking event emission to the analytics
+// service. An empty InternalURL, or an empty ServiceToken while InternalURL is
+// set, disables the emitter.
+type AnalyticsConfig struct {
+	InternalURL   string
+	ServiceToken  string
+	QueueSize     int
+	BatchSize     int
+	FlushInterval time.Duration
+	Timeout       time.Duration
+}
+
+// DefaultAnalyticsConfig returns the built-in analytics emitter defaults.
+func DefaultAnalyticsConfig() AnalyticsConfig {
+	return AnalyticsConfig{
+		QueueSize:     DefaultAnalyticsQueueSize,
+		BatchSize:     DefaultAnalyticsBatchSize,
+		FlushInterval: DefaultAnalyticsFlushInterval,
+		Timeout:       DefaultAnalyticsTimeout,
+	}
+}
+
+// Validate checks the analytics emitter configuration.
+func (c AnalyticsConfig) Validate() error {
+	if strings.TrimSpace(c.InternalURL) != "" {
+		if _, err := parseAnalyticsBaseURL(c.InternalURL); err != nil {
+			return err
+		}
+	}
+	if c.QueueSize < 1 {
+		return fmt.Errorf("analytics queue size must be at least 1")
+	}
+	if c.BatchSize < 1 || c.BatchSize > MaxAnalyticsBatchSize {
+		return fmt.Errorf("analytics batch size must be between 1 and %d", MaxAnalyticsBatchSize)
+	}
+	if c.FlushInterval <= 0 {
+		return fmt.Errorf("analytics flush interval must be positive")
+	}
+	if c.Timeout <= 0 {
+		return fmt.Errorf("analytics timeout must be positive")
+	}
+	return nil
+}
+
+func parseAnalyticsBaseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("analytics internal URL is invalid")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, fmt.Errorf("analytics internal URL must use http or https")
+	}
+	if u.Host == "" {
+		return nil, fmt.Errorf("analytics internal URL must include a host")
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("analytics internal URL must not include credentials")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("analytics internal URL must not include a query or fragment")
+	}
+	return u, nil
+}
 
 // Config is the gateway configuration. ServiceKit holds the shared runtime
 // settings (listener addresses, log level, trusted proxies, request limits).
@@ -62,6 +139,7 @@ type Config struct {
 	RateLimitDisabled bool
 	RateLimits        RateLimits
 	Proxy             ProxyConfig
+	Analytics         AnalyticsConfig
 }
 
 // Upstreams holds the base URL of each owning service. An empty value
@@ -314,6 +392,7 @@ func DefaultConfig() Config {
 		CloudflareOnly: true,
 		RateLimits:     DefaultRateLimits(),
 		Proxy:          DefaultProxyConfig(),
+		Analytics:      DefaultAnalyticsConfig(),
 	}
 }
 
@@ -335,6 +414,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.Proxy.Validate(); err != nil {
+		return err
+	}
+	if err := c.Analytics.Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -419,6 +501,9 @@ func ConfigFromLookupEnv(lookup func(string) (string, bool)) (Config, error) {
 
 	cfg := DefaultConfig()
 	cfg.ServiceKit = skCfg
+	// INTERNAL_SERVICE_TOKEN is loaded by servicekit into ServiceToken; mirror
+	// it into the analytics config so the emitter can use it as a bearer token.
+	cfg.Analytics.ServiceToken = skCfg.ServiceToken
 	// The servicekit REQUEST_TIMEOUT value remains the fallback general
 	// per-class timeout; GATEWAY_REQUEST_TIMEOUT overrides it.
 	cfg.RequestTimeout = skCfg.RequestTimeout
@@ -437,6 +522,38 @@ func ConfigFromLookupEnv(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("gateway config: %s must be a positive integer", envMaxBodyBytes)
 		}
 		cfg.ServiceKit.MaxBodyBytes = n
+	}
+
+	if v, ok := get(envAnalyticsInternalURL); ok {
+		cfg.Analytics.InternalURL = v
+	}
+	if v, ok := get(envAnalyticsQueueSize); ok && v != "" {
+		n, parseErr := strconv.Atoi(v)
+		if parseErr != nil || n < 1 {
+			return Config{}, fmt.Errorf("gateway config: %s must be an integer >= 1", envAnalyticsQueueSize)
+		}
+		cfg.Analytics.QueueSize = n
+	}
+	if v, ok := get(envAnalyticsBatchSize); ok && v != "" {
+		n, parseErr := strconv.Atoi(v)
+		if parseErr != nil || n < 1 || n > MaxAnalyticsBatchSize {
+			return Config{}, fmt.Errorf("gateway config: %s must be an integer between 1 and %d", envAnalyticsBatchSize, MaxAnalyticsBatchSize)
+		}
+		cfg.Analytics.BatchSize = n
+	}
+	if v, ok := get(envAnalyticsFlushInterval); ok && v != "" {
+		d, parseErr := parseTimeoutValue(v)
+		if parseErr != nil || d <= 0 {
+			return Config{}, fmt.Errorf("gateway config: %s must be a positive duration", envAnalyticsFlushInterval)
+		}
+		cfg.Analytics.FlushInterval = d
+	}
+	if v, ok := get(envAnalyticsTimeout); ok && v != "" {
+		d, parseErr := parseTimeoutValue(v)
+		if parseErr != nil || d <= 0 {
+			return Config{}, fmt.Errorf("gateway config: %s must be a positive duration", envAnalyticsTimeout)
+		}
+		cfg.Analytics.Timeout = d
 	}
 
 	upstreams := []struct {

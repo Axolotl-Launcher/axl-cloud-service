@@ -39,8 +39,8 @@ func main() {
 		slog.Error("failed to initialize gateway", "error", err)
 		os.Exit(1)
 	}
-	defer gateway.CloseIdleConnections()
 	if err := gateway.Mount(srv.Echo); err != nil {
+		_ = gateway.Close()
 		slog.Error("failed to mount gateway handler", "error", err)
 		os.Exit(1)
 	}
@@ -52,8 +52,12 @@ func main() {
 		"cloudflare_only", cfg.CloudflareOnly,
 		"rate_limit_disabled", cfg.RateLimitDisabled,
 	)
-	if err := srv.Run(context.Background()); err != nil {
-		srv.Echo.Logger.Error("server stopped", "error", err)
+	runErr := srv.Run(context.Background())
+	if err := gateway.Close(); err != nil {
+		srv.Echo.Logger.Warn("gateway close failed", "error", err)
+	}
+	if runErr != nil {
+		srv.Echo.Logger.Error("server stopped", "error", runErr)
 		os.Exit(1)
 	}
 }

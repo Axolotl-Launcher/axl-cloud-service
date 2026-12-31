@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Build any Bun/Elysia service: docker build -f deploy/Dockerfile.bun --build-arg APP=announcements -t axl-announcements .
+ARG BUN_VERSION=1.5
+FROM oven/bun:${BUN_VERSION}-slim AS bunbin
+
+FROM node:26-bookworm-slim AS build
+ARG APP
+COPY --from=bunbin /usr/local/bin/bun /usr/local/bin/bun
+RUN corepack enable && corepack prepare pnpm@12.31.0 --activate
+WORKDIR /src
+COPY . .
+RUN pnpm install --frozen-lockfile --filter @axl-cloud/${APP}...
+WORKDIR /src/apps/${APP}
+RUN bun build ./src/index.ts --target bun --outfile dist/index.js \
+    && mkdir -p /out/dist \
+    && cp dist/index.js /out/dist/index.js \
+    && if [ -d src/migrations ]; then cp -r src/migrations /out/dist/migrations; fi \
+    && if [ -d glossary ]; then cp -r glossary /out/glossary; fi \
+    && if [ -d src/glossary ]; then cp -r src/glossary /out/glossary; fi
+
+FROM oven/bun:${BUN_VERSION}-slim AS runtime
+ARG APP
+WORKDIR /app
+COPY --from=build /out/dist ./dist
+COPY --from=build /out/glossary ./glossary
+ENV NODE_ENV=production
+USER bun
+ENTRYPOINT ["bun", "dist/index.js"]

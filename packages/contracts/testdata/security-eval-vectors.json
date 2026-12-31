@@ -1,0 +1,521 @@
+{
+  "version": 1,
+  "description": "Shared security rule evaluation vectors for the security service and launcher evaluators. Matched rule ids are sorted lexicographically; action is the highest-priority action (block_launch > block_install > warn) or null when nothing matches.",
+  "cases": [
+    {
+      "name": "minecraft-exact-match",
+      "rules": [
+        {
+          "id": "r_exact",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "1.20.1" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.1" } },
+      "expected": { "matched_rule_ids": ["r_exact"], "action": "warn" }
+    },
+    {
+      "name": "minecraft-exact-miss",
+      "rules": [
+        {
+          "id": "r_exact_miss",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "1.20.1" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.2" } },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "comparator-and-range-ignores-build-metadata",
+      "rules": [
+        {
+          "id": "r_and_range",
+          "action": "warn",
+          "match": {
+            "predicate": { "component": "minecraft", "version_range": ">=1.20.1 <1.21.0" }
+          }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.6+build.7" } },
+      "expected": { "matched_rule_ids": ["r_and_range"], "action": "warn" }
+    },
+    {
+      "name": "or-range-second-alternative",
+      "rules": [
+        {
+          "id": "r_or_range",
+          "action": "warn",
+          "match": {
+            "predicate": { "component": "minecraft", "version_range": "<1.16.5 || >=1.20.1" }
+          }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.1" } },
+      "expected": { "matched_rule_ids": ["r_or_range"], "action": "warn" }
+    },
+    {
+      "name": "hyphen-range-upper-bound-inclusive",
+      "rules": [
+        {
+          "id": "r_hyphen",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "1.20.1 - 1.20.4" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.4" } },
+      "expected": { "matched_rule_ids": ["r_hyphen"], "action": "warn" }
+    },
+    {
+      "name": "hyphen-range-outside",
+      "rules": [
+        {
+          "id": "r_hyphen_miss",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "1.20.1 - 1.20.4" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.5" } },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "prerelease-range-explicit-match",
+      "rules": [
+        {
+          "id": "r_prerelease",
+          "action": "warn",
+          "match": {
+            "predicate": { "component": "minecraft", "version_range": ">=2.0.0-beta.1 <2.0.0" }
+          }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "2.0.0-beta.2" } },
+      "expected": { "matched_rule_ids": ["r_prerelease"], "action": "warn" }
+    },
+    {
+      "name": "prerelease-excluded-by-release-only-range",
+      "rules": [
+        {
+          "id": "r_release_only",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": ">=2.0.0 <2.1.0" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "2.1.0-alpha.1" } },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "caret-range-match",
+      "rules": [
+        {
+          "id": "r_caret",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "^1.2.3" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.9.4" } },
+      "expected": { "matched_rule_ids": ["r_caret"], "action": "warn" }
+    },
+    {
+      "name": "tilde-range-miss",
+      "rules": [
+        {
+          "id": "r_tilde_miss",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "~1.2.3" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.3.0" } },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "wildcard-patch-range-match",
+      "rules": [
+        {
+          "id": "r_wildcard",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "1.20.x" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.4" } },
+      "expected": { "matched_rule_ids": ["r_wildcard"], "action": "warn" }
+    },
+    {
+      "name": "loader-type-mismatch",
+      "rules": [
+        {
+          "id": "r_loader_mismatch",
+          "action": "warn",
+          "match": {
+            "predicate": {
+              "component": "loader",
+              "loader_type": "fabric",
+              "version_range": ">=0.14.0 <0.16.0"
+            }
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.20.1" },
+        "loader": { "type": "forge", "version": "0.15.0" }
+      },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "loader-type-match",
+      "rules": [
+        {
+          "id": "r_loader_match",
+          "action": "warn",
+          "match": {
+            "predicate": {
+              "component": "loader",
+              "loader_type": "fabric",
+              "version_range": ">=0.14.0 <0.16.0"
+            }
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.20.1" },
+        "loader": { "type": "fabric", "version": "0.15.11" }
+      },
+      "expected": { "matched_rule_ids": ["r_loader_match"], "action": "warn" }
+    },
+    {
+      "name": "loader-missing-from-inventory",
+      "rules": [
+        {
+          "id": "r_loader_missing",
+          "action": "warn",
+          "match": {
+            "predicate": {
+              "component": "loader",
+              "loader_type": "fabric",
+              "version_range": ">=0.14.0"
+            }
+          }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.1" } },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "mod-any-of-multiple-installed-mods",
+      "rules": [
+        {
+          "id": "r_mod_any",
+          "action": "warn",
+          "match": {
+            "predicate": {
+              "component": "mod",
+              "mod_id": "example-mod",
+              "version_range": ">=1.0.0 <2.0.0"
+            }
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.20.1" },
+        "mods": [
+          { "id": "other-mod", "version": "1.9.0" },
+          { "id": "example-mod", "version": "1.5.0" }
+        ]
+      },
+      "expected": { "matched_rule_ids": ["r_mod_any"], "action": "warn" }
+    },
+    {
+      "name": "mod-id-case-insensitive",
+      "rules": [
+        {
+          "id": "r_mod_case",
+          "action": "warn",
+          "match": {
+            "predicate": { "component": "mod", "mod_id": "Example-Mod", "version_range": ">=1.0.0" }
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.20.1" },
+        "mods": [{ "id": "example-mod", "version": "1.5.0" }]
+      },
+      "expected": { "matched_rule_ids": ["r_mod_case"], "action": "warn" }
+    },
+    {
+      "name": "combined-minecraft-loader-mod-all-match",
+      "rules": [
+        {
+          "id": "r_combined",
+          "action": "block_install",
+          "match": {
+            "all": [
+              { "predicate": { "component": "minecraft", "version_range": ">=1.20.1 <1.21.0" } },
+              {
+                "predicate": {
+                  "component": "loader",
+                  "loader_type": "fabric",
+                  "version_range": ">=0.15.0 <0.16.0"
+                }
+              },
+              {
+                "predicate": {
+                  "component": "mod",
+                  "mod_id": "example-mod",
+                  "version_range": ">=1.0.0 <2.0.0"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.20.4" },
+        "loader": { "type": "fabric", "version": "0.15.11" },
+        "mods": [{ "id": "example-mod", "version": "1.4.2" }]
+      },
+      "expected": { "matched_rule_ids": ["r_combined"], "action": "block_install" }
+    },
+    {
+      "name": "combined-all-one-child-fails",
+      "rules": [
+        {
+          "id": "r_combined_miss",
+          "action": "block_install",
+          "match": {
+            "all": [
+              { "predicate": { "component": "minecraft", "version_range": ">=1.20.1 <1.21.0" } },
+              {
+                "predicate": {
+                  "component": "mod",
+                  "mod_id": "example-mod",
+                  "version_range": ">=1.0.0 <2.0.0"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.20.4" },
+        "mods": [{ "id": "example-mod", "version": "2.0.0" }]
+      },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "any-branch-matches-mod",
+      "rules": [
+        {
+          "id": "r_any",
+          "action": "warn",
+          "match": {
+            "any": [
+              { "predicate": { "component": "minecraft", "version_range": ">=1.20.1" } },
+              {
+                "predicate": {
+                  "component": "mod",
+                  "mod_id": "example-mod",
+                  "version_range": ">=1.0.0"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.19.4" },
+        "mods": [{ "id": "example-mod", "version": "1.2.0" }]
+      },
+      "expected": { "matched_rule_ids": ["r_any"], "action": "warn" }
+    },
+    {
+      "name": "not-exclusion-matches-without-mod",
+      "rules": [
+        {
+          "id": "r_not",
+          "action": "warn",
+          "match": {
+            "all": [
+              { "predicate": { "component": "minecraft", "version_range": ">=1.20.0" } },
+              {
+                "not": {
+                  "predicate": {
+                    "component": "mod",
+                    "mod_id": "example-mod",
+                    "version_range": ">=1.0.0"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.1" }, "mods": [] },
+      "expected": { "matched_rule_ids": ["r_not"], "action": "warn" }
+    },
+    {
+      "name": "not-exclusion-blocked-by-mod",
+      "rules": [
+        {
+          "id": "r_not_blocked",
+          "action": "warn",
+          "match": {
+            "all": [
+              { "predicate": { "component": "minecraft", "version_range": ">=1.20.0" } },
+              {
+                "not": {
+                  "predicate": {
+                    "component": "mod",
+                    "mod_id": "example-mod",
+                    "version_range": ">=1.0.0"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.20.1" },
+        "mods": [{ "id": "example-mod", "version": "1.2.0" }]
+      },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "nested-not-any-all-match",
+      "rules": [
+        {
+          "id": "r_nested",
+          "action": "warn",
+          "match": {
+            "not": {
+              "any": [
+                { "predicate": { "component": "minecraft", "version_range": ">=1.20.1" } },
+                {
+                  "all": [
+                    {
+                      "predicate": {
+                        "component": "loader",
+                        "loader_type": "forge",
+                        "version_range": ">=47.0.0"
+                      }
+                    },
+                    {
+                      "predicate": {
+                        "component": "mod",
+                        "mod_id": "bad-mod",
+                        "version_range": ">=1.0.0"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "inventory": {
+        "minecraft": { "version": "1.19.4" },
+        "loader": { "type": "fabric", "version": "0.15.0" },
+        "mods": [{ "id": "bad-mod", "version": "1.0.0" }]
+      },
+      "expected": { "matched_rule_ids": ["r_nested"], "action": "warn" }
+    },
+    {
+      "name": "action-priority-block-launch-wins",
+      "rules": [
+        {
+          "id": "r_warn",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": ">=1.20.0" } }
+        },
+        {
+          "id": "r_block_install",
+          "action": "block_install",
+          "match": { "predicate": { "component": "minecraft", "version_range": ">=1.20.0" } }
+        },
+        {
+          "id": "r_block_launch",
+          "action": "block_launch",
+          "match": { "predicate": { "component": "minecraft", "version_range": ">=1.20.0" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.1" } },
+      "expected": {
+        "matched_rule_ids": ["r_block_install", "r_block_launch", "r_warn"],
+        "action": "block_launch"
+      }
+    },
+    {
+      "name": "action-priority-block-install-beats-warn",
+      "rules": [
+        {
+          "id": "r_warn_only",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": "1.20.1" } }
+        },
+        {
+          "id": "r_install_only",
+          "action": "block_install",
+          "match": { "predicate": { "component": "minecraft", "version_range": "1.20.1" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "1.20.1" } },
+      "expected": {
+        "matched_rule_ids": ["r_install_only", "r_warn_only"],
+        "action": "block_install"
+      }
+    },
+    {
+      "name": "non-semver-inventory-version-never-matches",
+      "rules": [
+        {
+          "id": "r_semver_only",
+          "action": "warn",
+          "match": { "predicate": { "component": "minecraft", "version_range": ">=1.20.0" } }
+        }
+      ],
+      "inventory": { "minecraft": { "version": "23w31a" } },
+      "expected": { "matched_rule_ids": [], "action": null }
+    },
+    {
+      "name": "invalid-range-missing-operand",
+      "rule": {
+        "id": "r_bad_range",
+        "action": "warn",
+        "match": { "predicate": { "component": "minecraft", "version_range": ">=1.20.1 <" } }
+      },
+      "inventory": { "minecraft": { "version": "1.20.1" } },
+      "expected": { "matched_rule_ids": [], "action": null, "error": "invalid_version_range" }
+    },
+    {
+      "name": "invalid-range-loose-semver-prefix",
+      "rule": {
+        "id": "r_bad_v",
+        "action": "warn",
+        "match": { "predicate": { "component": "minecraft", "version_range": "v1.2.3" } }
+      },
+      "inventory": { "minecraft": { "version": "1.2.3" } },
+      "expected": { "matched_rule_ids": [], "action": null, "error": "invalid_version_range" }
+    },
+    {
+      "name": "invalid-range-not-equal-operator",
+      "rule": {
+        "id": "r_bad_op",
+        "action": "warn",
+        "match": { "predicate": { "component": "minecraft", "version_range": "!=1.2.3" } }
+      },
+      "inventory": { "minecraft": { "version": "1.2.3" } },
+      "expected": { "matched_rule_ids": [], "action": null, "error": "invalid_version_range" }
+    },
+    {
+      "name": "invalid-range-empty-or-alternative",
+      "rule": {
+        "id": "r_bad_or",
+        "action": "warn",
+        "match": { "predicate": { "component": "minecraft", "version_range": ">=1.0.0 ||" } }
+      },
+      "inventory": { "minecraft": { "version": "1.0.0" } },
+      "expected": { "matched_rule_ids": [], "action": null, "error": "invalid_version_range" }
+    }
+  ]
+}

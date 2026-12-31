@@ -1,0 +1,14 @@
+{
+  "name": "@axl-cloud/assets",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "dev": "go run ./cmd/assets",
+    "build": "go build -o dist/bin/ ./cmd/assets",
+    "lint": "go vet ./...",
+    "test": "go test -race ./...",
+    "check": "go vet ./... && go test -race ./...",
+    "db:migrate": "go run ./cmd/assets migrate"
+  }
+}

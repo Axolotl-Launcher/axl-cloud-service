@@ -64,7 +64,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if err := application.Mount(srv.Echo); err != nil {
 		t.Fatalf("app.Mount: %v", err)
 	}
-	t.Cleanup(application.CloseIdleConnections)
+	t.Cleanup(func() { _ = application.Close() })
 
 	return &harness{
 		cfg:     cfg,

@@ -1,44 +1,98 @@
 <!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 
-# Deployment (planned)
+# Deployment
 
-This directory will hold the production compose stack, Dockerfiles, Caddyfile,
-Oxynote overlay and observability configuration. Nothing here is live yet.
+Production stack for the Axolotl cloud ecosystem. Nothing here has been run
+against a live host yet; the compose file and images are the planned topology.
 
-## Target topology
+## Files
+
+- `compose.yaml` — gateway, all services, Postgres 18, Caddy, volumes.
+- `Dockerfile.go` — multi-stage build for any Go service (`--build-arg APP=<name>`).
+- `Dockerfile.bun` — multi-stage build for Bun/Elysia services (bundles `src/index.ts`
+  with Bun and copies migrations/glossary assets).
+- `Caddyfile` — TLS + reverse proxy to `gateway:8080` with streaming-friendly
+  settings (no compression, `flush_interval -1`).
+- `postgres/init/010-create-roles.sh` — creates one least-privilege role and
+  schema per service on first database initialization.
+- `.env.example` — required secrets and tunables; copy to `deploy/.env`.
+- `observability/` — Prometheus scrape config, Loki + Grafana Alloy overlay
+  feeding Oxynote dashboards.
+- `oxynote/README.md` — how the Oxynote middle platform is attached.
+
+## Topology
 
 ```text
-Cloudflare (proxy, orange cloud for update./dist./api.axlmc.org)
+Cloudflare (orange cloud: update./dist./api.axlmc.org)
+        │  TLS (Full strict)
+      Caddy :80/:443
         │
-    Caddy (TLS) ──► gateway ──┬── updates
-                             ├── assets   (volume: dist)
-                             ├── mirrors
-                             ├── security
-                             ├── news
-                             ├── announcements
-                             └── analytics
-    Postgres 18 (database axl_cloud, one schema + role per service)
-    Oxynote stack (internal only, own compose project)
-    Prometheus + Loki (internal only, scraped by Oxynote data sources)
+     gateway :8080 ──┬── announcements :8081 (Bun/Elysia)
+                     ├── updates       :8082
+                     ├── assets        :8083 (volume distdata -> /data/dist)
+                     ├── mirrors       :8084
+                     ├── security      :8085
+                     ├── news          :8086
+                     ├── analytics     :8087
+                     └── (news-pipeline :8088 runs independently)
+      Postgres 18 (database axl_cloud, schema + role per service)
+      Oxynote (separate compose project, internal only, own database + S3)
+      Prometheus + Loki + Alloy (optional overlay, internal only)
 ```
 
-## Domains
+All services expose `/metrics` only on their internal listener (`:9090`–`:9097`);
+Prometheus scrapes those targets. Logs are JSON lines on stdout and are shipped
+to Loki by Alloy.
 
-- `update.axlmc.org`, `dist.axlmc.org` — legacy v1 compatibility, fronted by
-  the gateway.
-- `api.axlmc.org` — canonical versioned API (`/v1/*`) for Project-Sundial.
-- `admin.axlmc.org` — AxoAdmin UI (stays on Vercel for now); server-side calls
-  forward the operator's Cloudflare Access JWT to admin APIs.
+## First run
 
-## Planned production files
+```sh
+cp deploy/.env.example deploy/.env
+# edit secrets and public origins
+docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+```
 
-- `deploy/compose.yaml` — services, Postgres, Caddy, volumes, healthchecks.
-- `deploy/Dockerfile` — multi-stage build parameterized by app (Go apps and
-  Bun apps).
-- `deploy/Caddyfile` — reverse proxy to gateway.
-- `deploy/oxynote/` — upstream compose/Helm values + internal access notes.
-- `deploy/observability/` — Prometheus scrape config, Loki/Alloy config.
-- `deploy/cloudflare/` — origin gate notes, DNS and cache rules.
+Migrations: Go services run embedded migrations on startup; `announcements`
+runs `src/migrate.ts` on startup. Each service uses its own database role, so
+the init script must have created the schema and granted database `CREATE`.
 
-Secrets are injected through environment files on the host and never committed.
+## Cloudflare and trusted proxies
+
+- Put `update.axlmc.org`, `dist.axlmc.org` and `api.axlmc.org` behind the
+  Cloudflare proxy (orange cloud), TLS mode Full (strict).
+- The origin firewall should only accept Cloudflare IP ranges (or use a
+  Cloudflare Tunnel). `GATEWAY_CLOUDFLARE_ONLY=true` and
+  `ASSETS_CLOUDFLARE_ONLY=true` enforce the gate in-process as defence in
+  depth.
+- `TRUSTED_PROXY_CIDRS` must include the Docker bridge subnet (`172.28.0.0/16`)
+  and loopback so real client IP resolution walks `X-Forwarded-For` correctly
+  from Cloudflare → Caddy → gateway → assets. Override it if you change the
+  compose subnet or run behind another proxy.
+- `AXL_SITE_ADDRESS` selects the Caddy listen address (e.g. `api.axlmc.org`
+  for automatic ACME or `:80` behind a tunnel). Set `ACME_EMAIL`.
+
+## Database roles
+
+`deploy/postgres/init/010-create-roles.sh` creates roles/schemas
+`announcements`, `updates`, `assets`, `mirrors`, `security`, `analytics`,
+`news`; all share the `AXL_DB_PASSWORD` secret. Each service connects with its
+own role: `postgres://<service>:<AXL_DB_PASSWORD>@db:5432/axl_cloud`. Cross-service data
+access is not granted; services talk over internal HTTP with
+`INTERNAL_SERVICE_TOKEN`.
+
+## Backups
+
+- Nightly `pg_dump` of `axl_cloud` (plus the separate Oxynote database).
+- `distdata` can be re-staged from GitHub releases; keep the manifest rows
+  (database) for 302 fallback behaviour.
+
+## Observability overlay
+
+```sh
+docker compose -f deploy/compose.yaml -f deploy/observability/compose.yaml up -d
+```
+
+Prometheus scrapes the internal metrics listeners; Alloy tails container logs
+into Loki. Point Oxynote data sources at `http://prometheus:9090` and
+`http://loki:3100`.

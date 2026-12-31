@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$AXL_SITE_ADDRESS::80} {
+	# Do not enable compression: /dist/* serves large binary artifacts and
+	# streaming responses must not be buffered or transformed.
+	reverse_proxy gateway:8080 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}

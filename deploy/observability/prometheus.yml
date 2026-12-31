@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Prometheus scrape config for the Axolotl cloud stack (internal metrics ports).
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets: ["gateway:9090"]
+  - job_name: updates
+    static_configs:
+      - targets: ["updates:9092"]
+  - job_name: assets
+    static_configs:
+      - targets: ["assets:9093"]
+  - job_name: mirrors
+    static_configs:
+      - targets: ["mirrors:9094"]
+  - job_name: security
+    static_configs:
+      - targets: ["security:9095"]
+  - job_name: news
+    static_configs:
+      - targets: ["news:9096"]
+  - job_name: analytics
+    static_configs:
+      - targets: ["analytics:9097"]
