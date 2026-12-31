@@ -272,8 +272,8 @@ export class PostgresRepository implements AnnouncementRepository {
       created_at: string;
     },
   ): Promise<void> {
-    const beforeJson = entry.before === null ? null : JSON.stringify(entry.before);
-    const afterJson = entry.after === null ? null : JSON.stringify(entry.after);
+    const beforeJson = entry.before === null ? null : tx.json(entry.before as never);
+    const afterJson = entry.after === null ? null : tx.json(entry.after as never);
     await tx`
       INSERT INTO announcements.announcement_audit (
         announcement_id, action, actor, before, after, request_id, created_at
@@ -299,11 +299,11 @@ export class PostgresRepository implements AnnouncementRepository {
           'draft',
           1,
           1,
-          ${JSON.stringify(input.placements)}::jsonb,
+          ${tx.json(input.placements as never)}::jsonb,
           ${input.priority},
           ${input.type},
           ${input.default_lang},
-          ${JSON.stringify(input.targeting)}::jsonb,
+          ${tx.json(input.targeting as never)}::jsonb,
           ${input.starts_at === null ? null : new Date(input.starts_at)},
           ${input.ends_at === null ? null : new Date(input.ends_at)},
           NULL,
@@ -371,11 +371,11 @@ export class PostgresRepository implements AnnouncementRepository {
           : current.notify_revision;
       await tx`
         UPDATE announcements.announcements SET
-          placements = ${JSON.stringify(input.placements)}::jsonb,
+          placements = ${tx.json(input.placements as never)}::jsonb,
           priority = ${input.priority},
           type = ${input.type},
           default_lang = ${input.default_lang},
-          targeting = ${JSON.stringify(input.targeting)}::jsonb,
+          targeting = ${tx.json(input.targeting as never)}::jsonb,
           starts_at = ${input.starts_at === null ? null : new Date(input.starts_at)},
           ends_at = ${input.ends_at === null ? null : new Date(input.ends_at)},
           revision = ${current.revision + 1},

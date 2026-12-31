@@ -246,7 +246,7 @@ func (s *PostgresStore) withArticleTx(ctx context.Context, id, lang string, fn f
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, "news-article:"+id+"\x00"+lang); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, "news-article:"+id+"\x1f"+lang); err != nil {
 		return err
 	}
 	if err := fn(tx); err != nil {
@@ -343,9 +343,9 @@ func insertArticle(ctx context.Context, tx pgx.Tx, a domain.Article) error {
 		 source_hash, title, summary, body_html, disclosure, translation, revision,
 		 status, published_at, updated_at, withdrawn_at, withdraw_reason)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17,$18,$19)`,
-		a.ID, a.Lang, a.SourceURL, a.SourceTitle, a.Author, a.ImageURL, a.SourcePublishedAt,
+		a.ID, a.Lang, a.SourceURL, a.SourceTitle, a.Author, nullableString(a.ImageURL), a.SourcePublishedAt,
 		a.SourceHash, a.Title, a.Summary, a.BodyHTML, a.Disclosure, translation, a.Revision,
-		a.Status, a.PublishedAt, a.UpdatedAt, a.WithdrawnAt, a.WithdrawReason)
+		a.Status, a.PublishedAt, a.UpdatedAt, nullableTime(a.WithdrawnAt), nullableString(a.WithdrawReason))
 	return err
 }
 
@@ -361,9 +361,9 @@ func updateArticle(ctx context.Context, tx pgx.Tx, a domain.Article) error {
 		status = $15, published_at = $16, updated_at = $17, withdrawn_at = $18,
 		withdraw_reason = $19
 		WHERE id = $1 AND lang = $2`,
-		a.ID, a.Lang, a.SourceURL, a.SourceTitle, a.Author, a.ImageURL, a.SourcePublishedAt,
+		a.ID, a.Lang, a.SourceURL, a.SourceTitle, a.Author, nullableString(a.ImageURL), a.SourcePublishedAt,
 		a.SourceHash, a.Title, a.Summary, a.BodyHTML, a.Disclosure, translation, a.Revision,
-		a.Status, a.PublishedAt, a.UpdatedAt, a.WithdrawnAt, a.WithdrawReason)
+		a.Status, a.PublishedAt, a.UpdatedAt, nullableTime(a.WithdrawnAt), nullableString(a.WithdrawReason))
 	return err
 }
 
@@ -371,7 +371,7 @@ func updateWithdrawState(ctx context.Context, tx pgx.Tx, a domain.Article) error
 	_, err := tx.Exec(ctx, `UPDATE news.articles SET
 		status = $3, revision = $4, updated_at = $5, withdrawn_at = $6, withdraw_reason = $7
 		WHERE id = $1 AND lang = $2`,
-		a.ID, a.Lang, a.Status, a.Revision, a.UpdatedAt, a.WithdrawnAt, a.WithdrawReason)
+		a.ID, a.Lang, a.Status, a.Revision, a.UpdatedAt, nullableTime(a.WithdrawnAt), nullableString(a.WithdrawReason))
 	return err
 }
 
@@ -385,7 +385,7 @@ func updateRestoredContent(ctx context.Context, tx pgx.Tx, a domain.Article) err
 		revision = $8, status = $9, updated_at = $10, withdrawn_at = $11, withdraw_reason = $12
 		WHERE id = $1 AND lang = $2`,
 		a.ID, a.Lang, a.Title, a.Summary, a.BodyHTML, a.SourceHash, translation,
-		a.Revision, a.Status, a.UpdatedAt, a.WithdrawnAt, a.WithdrawReason)
+		a.Revision, a.Status, a.UpdatedAt, nullableTime(a.WithdrawnAt), nullableString(a.WithdrawReason))
 	return err
 }
 
@@ -412,3 +412,17 @@ func insertChange(ctx context.Context, tx pgx.Tx, change *domain.NewsChange) (in
 }
 
 var _ Store = (*PostgresStore)(nil)
+
+func nullableString(v *string) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+func nullableTime(v *time.Time) any {
+	if v == nil {
+		return nil
+	}
+	return v.UTC()
+}

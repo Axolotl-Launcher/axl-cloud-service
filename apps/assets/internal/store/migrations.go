@@ -30,6 +30,10 @@ func Migrate(ctx context.Context, dsn string) error {
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("ping database: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS assets`); err != nil {
+		return fmt.Errorf("create schema: %w", err)
+	}
+	goose.SetTableName("assets.goose_db_version")
 	goose.SetBaseFS(migrationsFS)
 	if err := goose.SetDialect("postgres"); err != nil {
 		return fmt.Errorf("set goose dialect: %w", err)

@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS security.advisories (
     severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
     impact TEXT NOT NULL,
     remediation TEXT NOT NULL,
-    references JSONB NOT NULL DEFAULT '[]'::jsonb,
+    reference_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
     status TEXT NOT NULL CHECK (status IN ('active', 'revised', 'revoked')),
     published_at TIMESTAMPTZ NOT NULL,
     revised_at TIMESTAMPTZ,

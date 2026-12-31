@@ -56,7 +56,7 @@ type queryer interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-const advisoryColumns = `id, title, summary, severity, impact, remediation, references::text, status,
+const advisoryColumns = `id, title, summary, severity, impact, remediation, reference_urls::text, status,
 	published_at, revised_at, revoked_at, revision, created_at, updated_at`
 
 func scanAdvisory(row pgx.Row) (domain.Advisory, error) {
@@ -290,7 +290,7 @@ func (s *PostgresStore) CreateAdvisory(ctx context.Context, meta MutationMeta, i
 			UpdatedAt:   now,
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO security.advisories
-			(id, title, summary, severity, impact, remediation, references, status, published_at, revised_at, revoked_at, revision, created_at, updated_at)
+			(id, title, summary, severity, impact, remediation, reference_urls, status, published_at, revised_at, revoked_at, revision, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14)`,
 			a.ID, a.Title, a.Summary, string(a.Severity), a.Impact, a.Remediation, string(refsJSON), string(a.Status),
 			a.PublishedAt, a.RevisedAt, a.RevokedAt, a.Revision, a.CreatedAt, a.UpdatedAt)
@@ -351,7 +351,7 @@ func (s *PostgresStore) UpdateAdvisory(ctx context.Context, meta MutationMeta, a
 		updated.UpdatedAt = now
 		updated.Revision = current.Revision + 1
 		_, err = tx.Exec(ctx, `UPDATE security.advisories SET
-			title = $2, summary = $3, severity = $4, impact = $5, remediation = $6, references = $7::jsonb,
+			title = $2, summary = $3, severity = $4, impact = $5, remediation = $6, reference_urls = $7::jsonb,
 			status = $8, revised_at = $9, updated_at = $10, revision = $11
 			WHERE id = $1`,
 			updated.ID, updated.Title, updated.Summary, string(updated.Severity), updated.Impact, updated.Remediation,

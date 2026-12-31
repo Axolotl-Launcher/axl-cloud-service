@@ -240,7 +240,8 @@ axl-cloud-service/
 - 2027-01-01：全量 `pnpm check` 通过（announcements 80、gateway 215、updates 128、security 188、analytics 131、news-pipeline 95、service-kit 77、contracts 46 等）；REUSE/typos/SPDX/格式检查通过。Postgres 集成测试因本机无 Docker 守护进程跳过（`TEST_POSTGRES_URL` 未设置）。
 - 2027-01-01：网关新增 `mirrors.admin` 路由类；部署配置改为每服务独立管理令牌（公告/更新/镜像/安全/统计分权）与独立 `ANALYTICS_RAW_TOKEN`。
 - 2027-01-01：本地内存存储全栈冒烟通过（gateway + 8 个服务同机启动，经网关走通公告创建/发布/旧兼容与 v1 定向、更新检查与旧 `/latest`、安全公告/规则/签名 feed、新闻发布/读取、镜像创建、`/dist` 404、405 + Allow、统计事件聚合与 raw 权限；全部断言通过）。
-- 待办/下一步：Oxynote 实例部署与同步 worker（含 MCP/HTTP 读取审批内容 spike）、OIDC/Access JWT 角色映射替代静态令牌、把新增的管理/内部端点补进契约、真实 Postgres 集成测试（Docker 守护进程可用后设置 `TEST_DATABASE_URL`）与生产切换演练（Cloudflare/DNS/备份/告警/下线旧服务）。
+- 2027-01-01：Docker 就绪后启用真实 Postgres 18 集成测试，修复暴露的问题：Go 各服务 goose 版本表按 schema 隔离（`<schema>.goose_db_version`）并预建 schema；`security` 的 `references` 保留字列改为 `reference_urls`；`news` advisory lock key 去除 NUL 字节、可空字段改用显式 NULL 参数；`announcements` Postgres 仓库 JSONB 参数改用 `tx.json(...)` 避免双重编码。6 个 Go 服务 + announcements 的 Postgres 集成测试全部通过；CI 增加 Postgres 18 service 并在 `TEST_DATABASE_URL` 下运行测试。
+- 待办/下一步：Oxynote 实例部署与同步 worker（含 MCP/HTTP 读取审批内容 spike）、OIDC/Access JWT 角色映射替代静态令牌、把新增的管理/内部端点补进契约、生产切换演练（Cloudflare/DNS/备份/告警/下线旧服务）。
 
 ### 交付现状（供后续子代理定位）
 
