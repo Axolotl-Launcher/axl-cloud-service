@@ -504,6 +504,7 @@ func analyticsRouteClass(result routes.Result, path string) string {
 		return "announcement_fetch"
 	case routes.ClassAnnouncementsAdmin,
 		routes.ClassUpdatesAdmin,
+		routes.ClassMirrorsAdmin,
 		routes.ClassSecurityAdmin,
 		routes.ClassAnalyticsAdmin:
 		return "admin"

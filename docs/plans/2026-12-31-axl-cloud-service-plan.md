@@ -238,7 +238,9 @@ axl-cloud-service/
 - 2027-01-01：完成 **M1** `apps/gateway`（分类/门禁/按路由类限流与超时/反向代理，173 项测试）、**M2 核心** `apps/announcements`（旧接口兼容、v1 定向/多语言/修订、安全 Markdown、管理 API If-Match/审计、内存+Postgres 仓储，80 项测试）、**M3 核心** `apps/updates`（通道/版本/制品/分发计划/稳定分桶/推荐解析/强更与修复包门控/撤回/复核/legacy `/latest` 与下载目录/管理 API，92 项测试）。Webhook/发布编排、stats API 为 501 桩，留待 M4/M6。
 - 2027-01-01：完成 M4–M7 服务实现：`apps/assets`（staging 校验回滚、`/dist/*` Range/ETag/302/Cloudflare 门禁、保留/撤回/恢复/删除）、`apps/mirrors`（镜像注册与令牌、心跳/清单/下架确认、Ed25519 清单签名、地区/ASN/权重选源、`/v1/downloads/resolve`、`/dl/{id}`）、`apps/security`（Ed25519 规范化签名 feed、规则 DSL 与 29 条共享评估向量、管理 API/误报撤销）、`apps/analytics`（事件摄入、日汇总、每日轮换盐 IP 哈希、原始明细短保留与审计、报表 API）、`apps/news`（内部发布/撤下/回滚、公开 feed/article/changes、ETag/缓存/CORS）、`apps/news-pipeline`（抓取→机翻→结构校验→直接发布，OpenAI 兼容/Mock provider、预算护栏、运维 API/CLI/调度）、`updates` 发布编排/Webhook/任务/内部接口、网关统计埋点。补齐 `deploy/`（Go/Bun Dockerfile、compose、Postgres 分角色初始化、Caddy、Prometheus/Loki/Alloy、Oxynote 接入说明）。
 - 2027-01-01：全量 `pnpm check` 通过（announcements 80、gateway 215、updates 128、security 188、analytics 131、news-pipeline 95、service-kit 77、contracts 46 等）；REUSE/typos/SPDX/格式检查通过。Postgres 集成测试因本机无 Docker 守护进程跳过（`TEST_POSTGRES_URL` 未设置）。
-- 待办/下一步：Oxynote 实例部署与同步 worker（含 MCP/HTTP 读取审批内容 spike）、OIDC/Access JWT 角色映射替代单 `ADMIN_TOKEN`、把新增的管理/内部端点补进契约、真实 Postgres 集成测试与生产切换演练（Cloudflare/DNS/备份/告警/下线旧服务）。
+- 2027-01-01：网关新增 `mirrors.admin` 路由类；部署配置改为每服务独立管理令牌（公告/更新/镜像/安全/统计分权）与独立 `ANALYTICS_RAW_TOKEN`。
+- 2027-01-01：本地内存存储全栈冒烟通过（gateway + 8 个服务同机启动，经网关走通公告创建/发布/旧兼容与 v1 定向、更新检查与旧 `/latest`、安全公告/规则/签名 feed、新闻发布/读取、镜像创建、`/dist` 404、405 + Allow、统计事件聚合与 raw 权限；全部断言通过）。
+- 待办/下一步：Oxynote 实例部署与同步 worker（含 MCP/HTTP 读取审批内容 spike）、OIDC/Access JWT 角色映射替代静态令牌、把新增的管理/内部端点补进契约、真实 Postgres 集成测试（Docker 守护进程可用后设置 `TEST_DATABASE_URL`）与生产切换演练（Cloudflare/DNS/备份/告警/下线旧服务）。
 
 ### 交付现状（供后续子代理定位）
 

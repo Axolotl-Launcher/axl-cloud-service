@@ -27,6 +27,7 @@ const (
 	ClassAssetsDownload      RouteClass = "assets.download"
 	ClassDownloadsPublic     RouteClass = "downloads.public"
 	ClassMirrorsAgent        RouteClass = "mirrors.agent"
+	ClassMirrorsAdmin        RouteClass = "mirrors.admin"
 	ClassSecurityPublic      RouteClass = "security.public"
 	ClassSecurityAdmin       RouteClass = "security.admin"
 	ClassNewsPublic          RouteClass = "news.public"
@@ -212,6 +213,12 @@ var routeTable = []Rule{
 		Class:    ClassMirrorsAgent,
 		Upstream: UpstreamMirrors,
 		Patterns: []string{"/v1/mirror-agent/*"},
+	},
+	{
+		Class:    ClassMirrorsAdmin,
+		Upstream: UpstreamMirrors,
+		Patterns: []string{"/v1/admin/mirrors*"},
+		Flags:    FlagAdminRequired,
 	},
 	{
 		Class:    ClassSecurityPublic,

@@ -215,6 +215,7 @@ type RateLimits struct {
 	AssetsDownload      RateLimit
 	DownloadsPublic     RateLimit
 	MirrorsAgent        RateLimit
+	MirrorsAdmin        RateLimit
 	SecurityPublic      RateLimit
 	SecurityAdmin       RateLimit
 	NewsPublic          RateLimit
@@ -237,6 +238,7 @@ func rateLimitEntries() []rateLimitEntry {
 		{prefix: "GATEWAY_RATE_ASSETS_DOWNLOAD", get: func(r *RateLimits) *RateLimit { return &r.AssetsDownload }},
 		{prefix: "GATEWAY_RATE_DOWNLOADS_PUBLIC", get: func(r *RateLimits) *RateLimit { return &r.DownloadsPublic }},
 		{prefix: "GATEWAY_RATE_MIRRORS_AGENT", get: func(r *RateLimits) *RateLimit { return &r.MirrorsAgent }},
+		{prefix: "GATEWAY_RATE_MIRRORS_ADMIN", get: func(r *RateLimits) *RateLimit { return &r.MirrorsAdmin }},
 		{prefix: "GATEWAY_RATE_SECURITY_PUBLIC", get: func(r *RateLimits) *RateLimit { return &r.SecurityPublic }},
 		{prefix: "GATEWAY_RATE_SECURITY_ADMIN", get: func(r *RateLimits) *RateLimit { return &r.SecurityAdmin }},
 		{prefix: "GATEWAY_RATE_NEWS_PUBLIC", get: func(r *RateLimits) *RateLimit { return &r.NewsPublic }},
@@ -256,6 +258,7 @@ func DefaultRateLimits() RateLimits {
 		AssetsDownload:      RateLimit{RPS: 20, Burst: 80},
 		DownloadsPublic:     RateLimit{RPS: 10, Burst: 60},
 		MirrorsAgent:        RateLimit{RPS: 10, Burst: 40},
+		MirrorsAdmin:        RateLimit{RPS: 2, Burst: 20},
 		SecurityPublic:      RateLimit{RPS: 10, Burst: 60},
 		SecurityAdmin:       RateLimit{RPS: 2, Burst: 20},
 		NewsPublic:          RateLimit{RPS: 10, Burst: 60},
@@ -284,6 +287,8 @@ func (r RateLimits) ForQuota(quota string) (RateLimit, bool) {
 		return r.DownloadsPublic, true
 	case string(routes.ClassMirrorsAgent):
 		return r.MirrorsAgent, true
+	case string(routes.ClassMirrorsAdmin):
+		return r.MirrorsAdmin, true
 	case string(routes.ClassSecurityPublic):
 		return r.SecurityPublic, true
 	case string(routes.ClassSecurityAdmin):
@@ -308,6 +313,7 @@ func rateLimitQuotas() []string {
 		string(routes.ClassAssetsDownload),
 		string(routes.ClassDownloadsPublic),
 		string(routes.ClassMirrorsAgent),
+		string(routes.ClassMirrorsAdmin),
 		string(routes.ClassSecurityPublic),
 		string(routes.ClassSecurityAdmin),
 		string(routes.ClassNewsPublic),

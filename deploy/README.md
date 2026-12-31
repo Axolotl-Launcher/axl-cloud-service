@@ -72,6 +72,17 @@ the init script must have created the schema and granted database `CREATE`.
 - `AXL_SITE_ADDRESS` selects the Caddy listen address (e.g. `api.axlmc.org`
   for automatic ACME or `:80` behind a tunnel). Set `ACME_EMAIL`.
 
+## Admin authorization
+
+Each service receives its own admin token (`ANNOUNCEMENTS_ADMIN_TOKEN`,
+`UPDATES_ADMIN_TOKEN`, `MIRRORS_ADMIN_TOKEN`, `SECURITY_ADMIN_TOKEN`,
+`ANALYTICS_ADMIN_TOKEN`), passed as that service's `ADMIN_TOKEN`; a token for
+one role cannot call another service's admin API. Raw analytics request
+details require the separate `ANALYTICS_RAW_TOKEN`. Every admin mutation
+records the actor (`X-Axl-Operator`) and before/after diff in the service's
+audit log. Per-user OIDC / Cloudflare Access role mapping is a planned
+follow-up; until then AxoAdmin server-side proxies hold the per-role tokens.
+
 ## Database roles
 
 `deploy/postgres/init/010-create-roles.sh` creates roles/schemas

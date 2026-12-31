@@ -200,6 +200,14 @@ func TestClassifyMatched(t *testing.T) {
 			name: "analytics any method nested", method: "POST", path: "/v1/admin/analytics/breakdown/extra",
 			class: ClassAnalyticsAdmin, upstream: UpstreamAnalytics, flags: FlagAdminRequired, quota: string(ClassAnalyticsAdmin),
 		},
+		{
+			name: "mirrors admin list", method: "GET", path: "/v1/admin/mirrors",
+			class: ClassMirrorsAdmin, upstream: UpstreamMirrors, flags: FlagAdminRequired, quota: string(ClassMirrorsAdmin),
+		},
+		{
+			name: "mirrors admin rotate token", method: "POST", path: "/v1/admin/mirrors/mir-1/token/rotate",
+			class: ClassMirrorsAdmin, upstream: UpstreamMirrors, flags: FlagAdminRequired, quota: string(ClassMirrorsAdmin),
+		},
 	}
 
 	for _, tc := range cases {
@@ -408,6 +416,7 @@ func TestRulesCopyAndCoverage(t *testing.T) {
 		ClassAssetsDownload,
 		ClassDownloadsPublic,
 		ClassMirrorsAgent,
+		ClassMirrorsAdmin,
 		ClassSecurityPublic,
 		ClassSecurityAdmin,
 		ClassNewsPublic,
