@@ -67,6 +67,8 @@ type versionDetail struct {
 	RevocationImpact      *string           `json:"revocation_impact,omitempty"`
 	RevocationRemediation *string           `json:"revocation_remediation,omitempty"`
 	RevocationAdvisoryURL *string           `json:"revocation_advisory_url,omitempty"`
+	Tasks                 []releaseTaskDTO  `json:"tasks,omitempty"`
+	Readiness             *versionReadiness `json:"readiness,omitempty"`
 }
 
 type channelPlan struct {
@@ -593,6 +595,11 @@ func (h *Handler) v1AdminGetVersion(c *echo.Context) error {
 	for _, p := range plans {
 		planDTOs = append(planDTOs, toChannelPlan(p))
 	}
+	tasks, err := h.store.ListReleaseTasks(ctx, version)
+	if err != nil {
+		return err
+	}
+	readiness := computeReadiness(v, tasks)
 	summary := toVersionSummary(v)
 	detail := versionDetail{
 		Version:               summary.Version,
@@ -614,6 +621,8 @@ func (h *Handler) v1AdminGetVersion(c *echo.Context) error {
 		RevocationImpact:      v.RevocationImpact,
 		RevocationRemediation: v.RevocationRemediation,
 		RevocationAdvisoryURL: v.RevocationAdvisoryURL,
+		Tasks:                 toReleaseTaskDTOs(tasks),
+		Readiness:             &readiness,
 	}
 	c.Response().Header().Set("ETag", revisionTag(v.Revision))
 	return writeJSON(c, http.StatusOK, detail)
@@ -914,6 +923,7 @@ func (h *Handler) v1AdminRevokeVersion(c *echo.Context) error {
 	case err != nil:
 		return err
 	}
+	h.notifyAssets(ctx, "revoke", version, h.assets.NotifyRevoke)
 	if err := h.appendAudit(c, operator, "revoke", version, domain.LegacyEditionChannel(before), rev.Reason,
 		map[string]any{"status": before.Status, "revision": before.Revision},
 		map[string]any{"status": updated.Status, "revision": updated.Revision}); err != nil {

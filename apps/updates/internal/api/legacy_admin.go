@@ -140,6 +140,7 @@ func (h *Handler) legacyRevoke(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	h.notifyAssets(ctx, "revoke", version, h.assets.NotifyRevoke)
 	if err := h.appendAudit(c, meta.Operator, "revoke", version, domain.LegacyEditionChannel(before), meta.Reason,
 		map[string]any{"status": before.Status, "revision": before.Revision},
 		map[string]any{"status": after.Status, "revision": after.Revision}); err != nil {
@@ -191,6 +192,7 @@ func (h *Handler) legacyRestore(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	h.notifyAssets(ctx, "restore", version, h.assets.NotifyRestore)
 	if err := h.appendAudit(c, meta.Operator, "restore", version, domain.LegacyEditionChannel(before), meta.Reason,
 		map[string]any{"status": before.Status, "revision": before.Revision},
 		map[string]any{"status": after.Status, "revision": after.Revision}); err != nil {
@@ -290,6 +292,7 @@ func (h *Handler) legacyDelete(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	h.notifyAssets(ctx, "delete", version, h.assets.NotifyDelete)
 	if err := h.appendAudit(c, meta.Operator, "delete_version", version, domain.LegacyEditionChannel(before), meta.Reason,
 		map[string]any{"status": before.Status, "revision": before.Revision}, nil); err != nil {
 		return err

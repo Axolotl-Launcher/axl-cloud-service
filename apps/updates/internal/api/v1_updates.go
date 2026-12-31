@@ -92,10 +92,6 @@ func (h *Handler) loadCatalog(ctx context.Context) (rollout.Catalog, error) {
 	return rollout.NewCatalog(channels, versions, plans, mins), nil
 }
 
-func (h *Handler) artifactURL(version, filename string) string {
-	return h.opts.PublicDistBaseURL + "/" + version + "/" + filename
-}
-
 func (h *Handler) toUpdateArtifact(ctx rollout.ClientContext, version string, a domain.Artifact) updateArtifact {
 	platform := a.Platform
 	if !domain.ValidPlatform(platform) {

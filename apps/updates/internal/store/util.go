@@ -36,6 +36,9 @@ func NewSalt() string { return randomHex(16) }
 // NewArtifactID returns a fresh stable random artifact identifier.
 func NewArtifactID() string { return "art_" + randomHex(12) }
 
+// NewTaskID returns a fresh random release task identifier.
+func NewTaskID() string { return "task_" + randomHex(12) }
+
 func defaultArtifactID() string { return NewArtifactID() }
 
 // prepareVersion normalizes derived fields on a version and its artifacts
@@ -159,6 +162,16 @@ func cloneVersion(v domain.Version) domain.Version {
 }
 
 func clonePlan(p domain.Plan) domain.Plan { return p }
+
+func cloneTask(t domain.ReleaseTask) domain.ReleaseTask {
+	if t.FinishedAt != nil {
+		f := t.FinishedAt.UTC()
+		t.FinishedAt = &f
+	}
+	t.CreatedAt = t.CreatedAt.UTC()
+	t.UpdatedAt = t.UpdatedAt.UTC()
+	return t
+}
 
 func cloneVersionPatch(patch domain.VersionPatch) domain.VersionPatch {
 	out := domain.VersionPatch{}

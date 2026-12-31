@@ -17,11 +17,13 @@ import (
 
 // Store sentinel errors.
 var (
-	ErrNotFound       = errors.New("not found")
-	ErrVersionExists  = errors.New("version exists")
-	ErrAlreadyRevoked = errors.New("version already revoked")
-	ErrInvalidState   = errors.New("invalid state")
-	ErrInvalidPlan    = errors.New("invalid plan")
+	ErrNotFound         = errors.New("not found")
+	ErrVersionExists    = errors.New("version exists")
+	ErrAlreadyRevoked   = errors.New("version already revoked")
+	ErrInvalidState     = errors.New("invalid state")
+	ErrInvalidPlan      = errors.New("invalid plan")
+	ErrTaskNotPending   = errors.New("task is not pending")
+	ErrTaskNotRetryable = errors.New("task is not retryable")
 )
 
 // RevisionConflict reports an optimistic concurrency conflict.
@@ -59,4 +61,15 @@ type Store interface {
 
 	AppendAudit(ctx context.Context, entry domain.AuditLog) (domain.AuditLog, error)
 	ListAuditLogs(ctx context.Context, limit int) ([]domain.AuditLog, error)
+
+	CreateReleaseTasks(ctx context.Context, tasks []domain.ReleaseTask) error
+	ListReleaseTasks(ctx context.Context, version string) ([]domain.ReleaseTask, error)
+	ListAllReleaseTasks(ctx context.Context) ([]domain.ReleaseTask, error)
+	GetReleaseTask(ctx context.Context, id string) (domain.ReleaseTask, error)
+	ClaimReleaseTask(ctx context.Context, id string, now time.Time) (domain.ReleaseTask, error)
+	FinishReleaseTask(ctx context.Context, id, state, lastError, log string, now time.Time) (domain.ReleaseTask, error)
+	RetryReleaseTask(ctx context.Context, id string, now time.Time) (domain.ReleaseTask, error)
+	PublishPendingVersion(ctx context.Context, version string, now time.Time) (bool, error)
+	UpdateArtifactsAfterStage(ctx context.Context, version string, updates []domain.StageArtifactUpdate, now time.Time) (domain.Version, error)
+	UpdateArtifactsReadiness(ctx context.Context, version string, ready map[string]bool, now time.Time) (domain.Version, error)
 }

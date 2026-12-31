@@ -118,3 +118,116 @@ func TestMemoryStoreChannelsAndVersionLifecycle(t *testing.T) {
 }
 
 func strPtrStore(s string) *string { return &s }
+
+func TestMemoryStoreReleaseTasksAndPublishGuards(t *testing.T) {
+	ctx := context.Background()
+	s := NewMemoryStore()
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	sha := strings.Repeat("a", 64)
+	artifact := domain.Artifact{ID: "art-1", Platform: "windows", Architecture: "x86_64", Kind: "installer", Filename: "a.exe", SizeBytes: 5, SHA256: sha, IsPublic: true, Ready: false, Roles: []string{"full", "repair"}}
+	if _, err := s.CreateVersion(ctx, domain.Version{Version: "1.0.0", Title: "t", Status: domain.StatusPending}, []string{"release"}, []domain.Artifact{artifact}); err != nil {
+		t.Fatal(err)
+	}
+	tasks := []domain.ReleaseTask{
+		{ID: "t1", Version: "1.0.0", Plugin: domain.PluginAssetsStage, Position: 0, Required: true, State: domain.TaskPending, CreatedAt: now, UpdatedAt: now},
+		{ID: "t2", Version: "1.0.0", Plugin: domain.PluginArtifactVerify, Position: 1, Required: true, State: domain.TaskPending, CreatedAt: now, UpdatedAt: now},
+		{ID: "t3", Version: "1.0.0", Plugin: domain.PluginAssetsPrune, Position: 2, Required: false, State: domain.TaskPending, CreatedAt: now, UpdatedAt: now},
+	}
+	if err := s.CreateReleaseTasks(ctx, tasks); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateReleaseTasks(ctx, []domain.ReleaseTask{{ID: "t1", Version: "1.0.0", Plugin: "other"}}); err == nil {
+		t.Fatal("expected duplicate task id error")
+	}
+	list, err := s.ListReleaseTasks(ctx, "1.0.0")
+	if err != nil || len(list) != 3 || list[0].ID != "t1" || list[2].ID != "t3" {
+		t.Fatalf("tasks = %+v err=%v", list, err)
+	}
+	claimed, err := s.ClaimReleaseTask(ctx, "t1", now)
+	if err != nil || claimed.State != domain.TaskRunning || claimed.Attempts != 1 {
+		t.Fatalf("claim = %+v err=%v", claimed, err)
+	}
+	if _, err := s.ClaimReleaseTask(ctx, "t1", now); !errors.Is(err, ErrTaskNotPending) {
+		t.Fatalf("second claim err = %v", err)
+	}
+	if _, err := s.RetryReleaseTask(ctx, "t1", now); !errors.Is(err, ErrTaskNotRetryable) {
+		t.Fatalf("retry running err = %v", err)
+	}
+	failed, err := s.FinishReleaseTask(ctx, "t1", domain.TaskFailed, "boom", "log line", now)
+	if err != nil || failed.State != domain.TaskFailed || failed.LastError != "boom" || failed.Log != "log line" || failed.FinishedAt == nil {
+		t.Fatalf("finish failed = %+v err=%v", failed, err)
+	}
+	if _, err := s.FinishReleaseTask(ctx, "t1", domain.TaskSucceeded, "", "", now); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("finish failed task err = %v", err)
+	}
+	retried, err := s.RetryReleaseTask(ctx, "t1", now.Add(time.Second))
+	if err != nil || retried.State != domain.TaskPending || retried.Attempts != 1 || retried.LastError != "" || retried.FinishedAt != nil {
+		t.Fatalf("retry = %+v err=%v", retried, err)
+	}
+	if _, err := s.ClaimReleaseTask(ctx, "t1", now); err != nil {
+		t.Fatal(err)
+	}
+	done, err := s.FinishReleaseTask(ctx, "t1", domain.TaskSucceeded, "ignored", "ok", now)
+	if err != nil || done.State != domain.TaskSucceeded || done.LastError != "" || done.Log != "ok" {
+		t.Fatalf("finish succeeded = %+v err=%v", done, err)
+	}
+	if _, err := s.RetryReleaseTask(ctx, "t1", now); !errors.Is(err, ErrTaskNotRetryable) {
+		t.Fatalf("retry succeeded err = %v", err)
+	}
+	// Stage updates fill sha and ready; stage failure marks ready false.
+	updates := []domain.StageArtifactUpdate{{Filename: "a.exe", SizeBytes: 9, SHA256: strings.Repeat("b", 64), RelativePath: "dist/1.0.0/a.exe", ContentType: "x/y", Stored: true}}
+	v, err := s.UpdateArtifactsAfterStage(ctx, "1.0.0", updates, now)
+	if err != nil || !v.Artifacts[0].Ready || v.Artifacts[0].SHA256 != strings.Repeat("b", 64) || v.Artifacts[0].SizeBytes != 9 {
+		t.Fatalf("stage update = %+v err=%v", v, err)
+	}
+	v, err = s.UpdateArtifactsAfterStage(ctx, "1.0.0", []domain.StageArtifactUpdate{{Filename: "a.exe", Stored: false}}, now)
+	if err != nil || v.Artifacts[0].Ready {
+		t.Fatalf("failed stage update = %+v err=%v", v, err)
+	}
+	v, err = s.UpdateArtifactsReadiness(ctx, "1.0.0", map[string]bool{"a.exe": true}, now)
+	if err != nil || !v.Artifacts[0].Ready {
+		t.Fatalf("readiness update = %+v err=%v", v, err)
+	}
+	// Pending -> published transition.
+	published, err := s.PublishPendingVersion(ctx, "1.0.0", now)
+	if err != nil || !published {
+		t.Fatalf("publish = %v err=%v", published, err)
+	}
+	v, _ = s.GetVersion(ctx, "1.0.0")
+	if v.Status != domain.StatusPublished || v.PublishedAt == nil || v.Revision != 2 {
+		t.Fatalf("published version = %+v", v)
+	}
+	if again, _ := s.PublishPendingVersion(ctx, "1.0.0", now); again {
+		t.Fatal("published twice")
+	}
+	// Revoked guard: revoke a pending version, then publish/update must refuse.
+	if _, err := s.CreateVersion(ctx, domain.Version{Version: "2.0.0", Title: "t", Status: domain.StatusPending}, []string{"release"}, []domain.Artifact{artifact}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateReleaseTasks(ctx, []domain.ReleaseTask{{ID: "u1", Version: "2.0.0", Plugin: domain.PluginAssetsStage, Position: 0, Required: true, State: domain.TaskPending}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RevokeVersion(ctx, "2.0.0", nil, domain.RevocationData{Reason: "bad"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if published, err := s.PublishPendingVersion(ctx, "2.0.0", now); err != nil || published {
+		t.Fatalf("revoked version published: %v err=%v", published, err)
+	}
+	if _, err := s.UpdateArtifactsAfterStage(ctx, "2.0.0", updates, now); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("stage update on revoked err = %v", err)
+	}
+	if _, err := s.UpdateArtifactsReadiness(ctx, "2.0.0", map[string]bool{"a.exe": true}, now); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("readiness update on revoked err = %v", err)
+	}
+	v, _ = s.GetVersion(ctx, "2.0.0")
+	if v.Status != domain.StatusRevoked || v.PublishedAt != nil {
+		t.Fatalf("revoked version changed: %+v", v)
+	}
+	// Deleting a version cascades release tasks.
+	if _, err := s.DeleteVersion(ctx, "2.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if tasks, _ := s.ListReleaseTasks(ctx, "2.0.0"); len(tasks) != 0 {
+		t.Fatalf("tasks not cascaded: %+v", tasks)
+	}
+}

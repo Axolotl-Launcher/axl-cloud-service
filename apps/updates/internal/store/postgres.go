@@ -128,7 +128,7 @@ func (s *PostgresStore) loadArtifactsForVersions(ctx context.Context, versions m
 	rows, err := s.pool.Query(ctx, `SELECT id, version, platform, target_platforms::text, architecture, kind,
 		variant, display_name, sort_order, is_public, filename, relative_path, size_bytes, sha256,
 		signature, signature_filename, content_type, roles::text, install_method,
-		instructions_url, upgrade_hint, ready
+		instructions_url, upgrade_hint, ready, source_url
 		FROM updates.artifacts ORDER BY version, position, id`)
 	if err != nil {
 		return err
@@ -141,7 +141,7 @@ func (s *PostgresStore) loadArtifactsForVersions(ctx context.Context, versions m
 			&a.ID, &a.Version, &a.Platform, &targetJSON, &a.Architecture, &a.Kind,
 			&a.Variant, &a.DisplayName, &a.SortOrder, &a.IsPublic, &a.Filename, &a.RelativePath,
 			&a.SizeBytes, &a.SHA256, &a.Signature, &a.SignatureFilename, &a.ContentType,
-			&rolesJSON, &a.InstallMethod, &a.InstructionsURL, &a.UpgradeHint, &a.Ready,
+			&rolesJSON, &a.InstallMethod, &a.InstructionsURL, &a.UpgradeHint, &a.Ready, &a.SourceURL,
 		); err != nil {
 			return err
 		}
@@ -226,7 +226,7 @@ func (s *PostgresStore) GetVersion(ctx context.Context, version string) (domain.
 	arows, err := s.pool.Query(ctx, `SELECT id, version, platform, target_platforms::text, architecture, kind,
 		variant, display_name, sort_order, is_public, filename, relative_path, size_bytes, sha256,
 		signature, signature_filename, content_type, roles::text, install_method,
-		instructions_url, upgrade_hint, ready
+		instructions_url, upgrade_hint, ready, source_url
 		FROM updates.artifacts WHERE version = $1 ORDER BY position, id`, version)
 	if err != nil {
 		return domain.Version{}, err
@@ -239,7 +239,7 @@ func (s *PostgresStore) GetVersion(ctx context.Context, version string) (domain.
 			&a.ID, &a.Version, &a.Platform, &targetJSON, &a.Architecture, &a.Kind,
 			&a.Variant, &a.DisplayName, &a.SortOrder, &a.IsPublic, &a.Filename, &a.RelativePath,
 			&a.SizeBytes, &a.SHA256, &a.Signature, &a.SignatureFilename, &a.ContentType,
-			&rolesJSON, &a.InstallMethod, &a.InstructionsURL, &a.UpgradeHint, &a.Ready,
+			&rolesJSON, &a.InstallMethod, &a.InstructionsURL, &a.UpgradeHint, &a.Ready, &a.SourceURL,
 		); err != nil {
 			return domain.Version{}, err
 		}
@@ -298,11 +298,11 @@ func (s *PostgresStore) CreateVersion(ctx context.Context, v domain.Version, cha
 		_, err := tx.Exec(ctx, `INSERT INTO updates.artifacts (
 			id, version, position, platform, target_platforms, architecture, kind, variant, display_name,
 			sort_order, is_public, filename, relative_path, size_bytes, sha256, signature,
-			signature_filename, content_type, roles, install_method, instructions_url, upgrade_hint, ready
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+			signature_filename, content_type, roles, install_method, instructions_url, upgrade_hint, ready, source_url
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
 			a.ID, v.Version, i, a.Platform, string(targetJSON), a.Architecture, a.Kind, a.Variant, a.DisplayName,
 			a.SortOrder, a.IsPublic, a.Filename, a.RelativePath, a.SizeBytes, a.SHA256, a.Signature,
-			a.SignatureFilename, a.ContentType, string(rolesJSON), a.InstallMethod, a.InstructionsURL, a.UpgradeHint, a.Ready)
+			a.SignatureFilename, a.ContentType, string(rolesJSON), a.InstallMethod, a.InstructionsURL, a.UpgradeHint, a.Ready, a.SourceURL)
 		if err != nil {
 			if isUniqueViolation(err) {
 				return domain.Version{}, fmt.Errorf("duplicate artifact: %w", err)
@@ -736,4 +736,268 @@ func (s *PostgresStore) ListAuditLogs(ctx context.Context, limit int) ([]domain.
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// --- release tasks & publisher transitions ---
+
+const taskColumns = `id, version, plugin, position, required, state, attempts, last_error, log, created_at, updated_at, finished_at`
+
+func scanTaskRow(row pgx.Row) (domain.ReleaseTask, error) {
+	var t domain.ReleaseTask
+	err := row.Scan(&t.ID, &t.Version, &t.Plugin, &t.Position, &t.Required, &t.State, &t.Attempts, &t.LastError, &t.Log, &t.CreatedAt, &t.UpdatedAt, &t.FinishedAt)
+	if err != nil {
+		return domain.ReleaseTask{}, err
+	}
+	t.CreatedAt = t.CreatedAt.UTC()
+	t.UpdatedAt = t.UpdatedAt.UTC()
+	if t.FinishedAt != nil {
+		f := t.FinishedAt.UTC()
+		t.FinishedAt = &f
+	}
+	return t, nil
+}
+
+func scanTaskRows(rows pgx.Rows) ([]domain.ReleaseTask, error) {
+	defer rows.Close()
+	out := []domain.ReleaseTask{}
+	for rows.Next() {
+		t, err := scanTaskRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) CreateReleaseTasks(ctx context.Context, tasks []domain.ReleaseTask) error {
+	now := time.Now().UTC()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for _, t := range tasks {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM updates.versions WHERE version = $1`, t.Version).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		state := t.State
+		if state == "" {
+			state = domain.TaskPending
+		}
+		createdAt := t.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = now
+		}
+		updatedAt := t.UpdatedAt
+		if updatedAt.IsZero() {
+			updatedAt = createdAt
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO updates.release_tasks
+			(id, version, plugin, position, required, state, attempts, last_error, log, created_at, updated_at, finished_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+			t.ID, t.Version, t.Plugin, t.Position, t.Required, state, t.Attempts, t.LastError, t.Log, createdAt.UTC(), updatedAt.UTC(), t.FinishedAt)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) ListReleaseTasks(ctx context.Context, version string) ([]domain.ReleaseTask, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+taskColumns+` FROM updates.release_tasks WHERE version = $1 ORDER BY position, id`, version)
+	if err != nil {
+		return nil, err
+	}
+	return scanTaskRows(rows)
+}
+
+func (s *PostgresStore) ListAllReleaseTasks(ctx context.Context) ([]domain.ReleaseTask, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+taskColumns+` FROM updates.release_tasks ORDER BY version, position, id`)
+	if err != nil {
+		return nil, err
+	}
+	return scanTaskRows(rows)
+}
+
+func (s *PostgresStore) GetReleaseTask(ctx context.Context, id string) (domain.ReleaseTask, error) {
+	t, err := scanTaskRow(s.pool.QueryRow(ctx, `SELECT `+taskColumns+` FROM updates.release_tasks WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ReleaseTask{}, ErrNotFound
+	}
+	return t, err
+}
+
+func (s *PostgresStore) ClaimReleaseTask(ctx context.Context, id string, now time.Time) (domain.ReleaseTask, error) {
+	now = nowUTC(now)
+	t, err := scanTaskRow(s.pool.QueryRow(ctx, `UPDATE updates.release_tasks
+		SET state = 'running', attempts = attempts + 1, updated_at = $2, finished_at = NULL
+		WHERE id = $1 AND state = 'pending'
+		RETURNING `+taskColumns, id, now))
+	if err == nil {
+		return t, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.ReleaseTask{}, err
+	}
+	if _, getErr := s.GetReleaseTask(ctx, id); getErr != nil {
+		return domain.ReleaseTask{}, getErr
+	}
+	return domain.ReleaseTask{}, ErrTaskNotPending
+}
+
+func (s *PostgresStore) FinishReleaseTask(ctx context.Context, id, state, lastError, log string, now time.Time) (domain.ReleaseTask, error) {
+	if state != domain.TaskSucceeded && state != domain.TaskFailed {
+		return domain.ReleaseTask{}, fmt.Errorf("invalid terminal task state %q", state)
+	}
+	if state == domain.TaskSucceeded {
+		lastError = ""
+	}
+	now = nowUTC(now)
+	t, err := scanTaskRow(s.pool.QueryRow(ctx, `UPDATE updates.release_tasks
+		SET state = $2, last_error = $3, log = $4, updated_at = $5, finished_at = $5
+		WHERE id = $1 AND state = 'running'
+		RETURNING `+taskColumns, id, state, lastError, log, now))
+	if err == nil {
+		return t, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.ReleaseTask{}, err
+	}
+	if _, getErr := s.GetReleaseTask(ctx, id); getErr != nil {
+		return domain.ReleaseTask{}, getErr
+	}
+	return domain.ReleaseTask{}, ErrInvalidState
+}
+
+func (s *PostgresStore) RetryReleaseTask(ctx context.Context, id string, now time.Time) (domain.ReleaseTask, error) {
+	now = nowUTC(now)
+	t, err := scanTaskRow(s.pool.QueryRow(ctx, `UPDATE updates.release_tasks
+		SET state = 'pending', last_error = '', finished_at = NULL, updated_at = $2
+		WHERE id = $1 AND state = 'failed'
+		RETURNING `+taskColumns, id, now))
+	if err == nil {
+		return t, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.ReleaseTask{}, err
+	}
+	if _, getErr := s.GetReleaseTask(ctx, id); getErr != nil {
+		return domain.ReleaseTask{}, getErr
+	}
+	return domain.ReleaseTask{}, ErrTaskNotRetryable
+}
+
+func (s *PostgresStore) PublishPendingVersion(ctx context.Context, version string, now time.Time) (bool, error) {
+	now = nowUTC(now)
+	tag, err := s.pool.Exec(ctx, `UPDATE updates.versions
+		SET status = 'published', published_at = COALESCE(published_at, $2), revision = revision + 1, updated_at = $2
+		WHERE version = $1 AND status = 'pending'`, version, now)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (s *PostgresStore) UpdateArtifactsAfterStage(ctx context.Context, version string, updates []domain.StageArtifactUpdate, now time.Time) (domain.Version, error) {
+	now = nowUTC(now)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Version{}, err
+	}
+	defer tx.Rollback(ctx)
+	var status string
+	err = tx.QueryRow(ctx, `SELECT status FROM updates.versions WHERE version = $1 FOR UPDATE`, version).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Version{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Version{}, err
+	}
+	if status == domain.StatusRevoked {
+		return domain.Version{}, ErrInvalidState
+	}
+	byName := make(map[string]domain.StageArtifactUpdate, len(updates))
+	for _, u := range updates {
+		byName[u.Filename] = u
+	}
+	rows, err := tx.Query(ctx, `SELECT filename FROM updates.artifacts WHERE version = $1 ORDER BY position, id`, version)
+	if err != nil {
+		return domain.Version{}, err
+	}
+	filenames := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return domain.Version{}, err
+		}
+		filenames = append(filenames, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Version{}, err
+	}
+	rows.Close()
+	for _, name := range filenames {
+		u, ok := byName[name]
+		if ok && u.Stored {
+			_, err = tx.Exec(ctx, `UPDATE updates.artifacts SET
+				ready = TRUE,
+				size_bytes = CASE WHEN $3 > 0 THEN $3 ELSE size_bytes END,
+				sha256 = CASE WHEN $4 <> '' THEN $4 ELSE sha256 END,
+				relative_path = CASE WHEN $5 <> '' THEN $5 ELSE relative_path END,
+				content_type = CASE WHEN $6 <> '' THEN $6 ELSE content_type END
+				WHERE version = $1 AND filename = $2`, version, name, u.SizeBytes, u.SHA256, u.RelativePath, u.ContentType)
+		} else {
+			_, err = tx.Exec(ctx, `UPDATE updates.artifacts SET ready = FALSE WHERE version = $1 AND filename = $2`, version, name)
+		}
+		if err != nil {
+			return domain.Version{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE updates.versions SET updated_at = $2 WHERE version = $1`, version, now); err != nil {
+		return domain.Version{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Version{}, err
+	}
+	return s.GetVersion(ctx, version)
+}
+
+func (s *PostgresStore) UpdateArtifactsReadiness(ctx context.Context, version string, ready map[string]bool, now time.Time) (domain.Version, error) {
+	now = nowUTC(now)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Version{}, err
+	}
+	defer tx.Rollback(ctx)
+	var status string
+	err = tx.QueryRow(ctx, `SELECT status FROM updates.versions WHERE version = $1 FOR UPDATE`, version).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Version{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Version{}, err
+	}
+	if status == domain.StatusRevoked {
+		return domain.Version{}, ErrInvalidState
+	}
+	for filename, flag := range ready {
+		if _, err := tx.Exec(ctx, `UPDATE updates.artifacts SET ready = $3 WHERE version = $1 AND filename = $2`, version, filename, flag); err != nil {
+			return domain.Version{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE updates.versions SET updated_at = $2 WHERE version = $1`, version, now); err != nil {
+		return domain.Version{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Version{}, err
+	}
+	return s.GetVersion(ctx, version)
 }

@@ -5,15 +5,12 @@
 
 Core update discovery service for Axolotl Launcher v1 (legacy Tauri manifest)
 and Project-Sundial (`/v1/updates/*`), plus the rollout-plan and revocation
-administration APIs. It is the successor of `Axolotl-Update-Server` with a
-staged-rollout engine, a normalized multi-channel catalog, and optimistic
-concurrency for the v1 admin API.
+administration APIs, the release ingestion webhooks, the asynchronous release
+publisher task pipeline, and the internal service endpoints consumed by the
+assets/mirrors/announcements services.
 
-This milestone implements the resolver, persistence (memory + PostgreSQL),
-legacy public/admin compatibility surface, and v1 admin APIs. The GitHub
-webhook/publisher pipeline, plugin tasks, asset staging calls, and
-analytics/stats API are deliberately **not implemented** and return
-`501 not_implemented` (webhook and `/api/admin/stats*` stubs).
+The GitHub webhook/publisher pipeline and internal endpoints are implemented in
+this milestone. Analytics/stats APIs remain stubbed (`501 not_implemented`).
 
 ## Running
 
@@ -24,51 +21,66 @@ SERVICE_NAME=axl-updates UPDATES_HTTP_ADDR=:8082 go run ./cmd/updates
 
 ### Environment variables
 
-| Variable                                                                                        | Default                       | Notes                                                                             |
-| ----------------------------------------------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------- |
-| `SERVICE_NAME`                                                                                  | `axl-updates`                 | servicekit service name                                                           |
-| `UPDATES_HTTP_ADDR` / `HTTP_ADDR`                                                               | `:8082`                       | `UPDATES_HTTP_ADDR` takes precedence                                              |
-| `INTERNAL_ADDR`                                                                                 | `:9092`                       | internal metrics listener; set to empty to disable                                |
-| `DATABASE_URL`                                                                                  | empty                         | PostgreSQL DSN; when empty an in-memory store is used and a warning is logged     |
-| `ADMIN_TOKEN`                                                                                   | empty                         | bearer token protecting legacy `/api/admin/*` and v1 `/v1/admin/*`                |
-| `UPDATES_HELP_URL`                                                                              | empty                         | repair `help_url` / `manual_download_url` in the v1 check `repair` block          |
-| `PUBLIC_DIST_BASE_URL`                                                                          | `https://dist.axlmc.org/dist` | artifact download base; URLs are `<base>/<version>/<filename>`                    |
-| `MIRRORS_PUBLIC_BASE_URL`                                                                       | empty                         | when set, `download_resolve_url` = `<base>/v1/downloads/resolve?artifact_id=<id>` |
-| `LATEST_CACHE_SECONDS`                                                                          | `30`                          | `s-maxage` / CDN max-age for legacy `/latest`                                     |
-| `LATEST_CDN_HEADER_CACHE_KEY`                                                                   | `false`                       | whether `X-Axolotl-*` header requests use the CDN cache policy                    |
-| `LOG_LEVEL`, `SERVICE_VERSION`, `TRUSTED_PROXY_CIDRS`, `REQUEST_TIMEOUT`, `MAX_BODY_BYTES`, ... | servicekit defaults           | see `packages/go/servicekit/README.md`                                            |
+| Variable                                                                                        | Default                               | Notes                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_NAME`                                                                                  | `axl-updates`                         | servicekit service name                                                                                                                                                                   |
+| `UPDATES_HTTP_ADDR` / `HTTP_ADDR`                                                               | `:8082`                               | `UPDATES_HTTP_ADDR` takes precedence                                                                                                                                                      |
+| `INTERNAL_ADDR`                                                                                 | `:9092`                               | internal metrics listener; set to empty to disable                                                                                                                                        |
+| `DATABASE_URL`                                                                                  | empty                                 | PostgreSQL DSN; when empty an in-memory store is used and a warning is logged                                                                                                             |
+| `ADMIN_TOKEN`                                                                                   | empty                                 | bearer token protecting legacy `/api/admin/*` and v1 `/v1/admin/*`                                                                                                                        |
+| `INTERNAL_SERVICE_TOKEN`                                                                        | empty                                 | bearer token protecting inbound `/internal/*` and sent to the assets service; when unset inbound internal routes return `503 service_auth_unconfigured`                                   |
+| `ASSETS_INTERNAL_URL`                                                                           | `http://127.0.0.1:8083`               | assets service base URL; explicitly set to empty to disable (stage/prune tasks fail with a clear error, notifications are skipped)                                                        |
+| `GITHUB_WEBHOOK_SECRET`                                                                         | empty                                 | GitHub webhook HMAC secret (`X-Hub-Signature-256`)                                                                                                                                        |
+| `WEBHOOK_SECRET`                                                                                | falls back to `GITHUB_WEBHOOK_SECRET` | legacy webhook HMAC secret                                                                                                                                                                |
+| `WEBHOOK_MAX_AGE_SECONDS`                                                                       | `300`                                 | accepted legacy webhook timestamp skew                                                                                                                                                    |
+| `UPDATES_WEBHOOK_REPO`                                                                          | `Axolotl-Launcher/Axolotl`            | GitHub payloads from other `repository.full_name` values are ignored with `202`; empty payload repositories are allowed                                                                   |
+| `GITHUB_REPO`                                                                                   | `Axolotl-Launcher/Axolotl`            | repository used for `url_github`                                                                                                                                                          |
+| `GITHUB_TOKEN`                                                                                  | empty                                 | optional bearer token used when fetching `.sig` assets                                                                                                                                    |
+| `UPDATES_BETA_TAG_REGEX`                                                                        | `(?i)(^                               | [.-])beta([.-]                                                                                                                                                                            | $)` | prerelease tag pattern for `beta`   |
+| `UPDATES_CANARY_TAG_REGEX`                                                                      | `(?i)(^                               | [.-])(canary\|alpha\|rc)([.-]                                                                                                                                                             | $)` | prerelease tag pattern for `canary` |
+| `UPDATES_APPROVED_PRERELEASE`                                                                   | empty                                 | comma-separated tags/versions accepted as `beta` even without a matching pattern                                                                                                          |
+| `UPDATES_TASK_POLL_INTERVAL`                                                                    | `2s`                                  | publisher worker poll interval (Go duration)                                                                                                                                              |
+| `UPDATES_HELP_URL`                                                                              | empty                                 | repair `help_url` / `manual_download_url` in the v1 check `repair` block                                                                                                                  |
+| `PUBLIC_DIST_BASE_URL`                                                                          | `https://dist.axlmc.org`              | download origin; artifact URLs are `<base>/dist/<version>/<filename>` (`https://dist.axlmc.org/dist/...`). A base already ending in `/dist` is accepted as-is for backwards compatibility |
+| `MIRRORS_PUBLIC_BASE_URL`                                                                       | empty                                 | when set, `download_resolve_url` = `<base>/v1/downloads/resolve?artifact_id=<id>`                                                                                                         |
+| `LATEST_CACHE_SECONDS`                                                                          | `30`                                  | `s-maxage` / CDN max-age for legacy `/latest`                                                                                                                                             |
+| `LATEST_CDN_HEADER_CACHE_KEY`                                                                   | `false`                               | whether `X-Axolotl-*` header requests use the CDN cache policy                                                                                                                            |
+| `LOG_LEVEL`, `SERVICE_VERSION`, `TRUSTED_PROXY_CIDRS`, `REQUEST_TIMEOUT`, `MAX_BODY_BYTES`, ... | servicekit defaults                   | see `packages/go/servicekit/README.md`                                                                                                                                                    |
 
-Never hardcode secrets; `ADMIN_TOKEN` and `DATABASE_URL` are read from the
-environment only. The servicekit logger redacts secret config values.
+Never hardcode secrets; `ADMIN_TOKEN`, `INTERNAL_SERVICE_TOKEN`, webhook
+secrets and `DATABASE_URL` are read from the environment only.
 
 ### Migrations
 
 PostgreSQL migrations live in `internal/store/migrations/*.sql` (goose SQL,
-schema `updates`) and are embedded with `embed.FS`.
+schema `updates`) and are embedded with `embed.FS`:
 
-- Apply explicitly: `go run ./cmd/updates migrate` (also `pnpm db:migrate` in this
-  package). Requires `DATABASE_URL`.
+- `00001_init.sql`: channels, versions, `version_channels`, artifacts, plans,
+  `min_supported`, audit logs.
+- `00002_release_tasks.sql`: `artifacts.source_url` and `release_tasks`.
+
+- Apply explicitly: `go run ./cmd/updates migrate` (also `pnpm db:migrate` in
+  this package). Requires `DATABASE_URL`.
 - The server also runs migrations automatically on startup when
   `DATABASE_URL` is set.
-- The in-memory store is seeded with the `release`, `beta` and `canary`
-  channels and needs no migrations.
+- The in-memory store is seeded with `release`, `beta` and `canary` channels
+  and needs no migrations.
 
 ## Architecture
 
 - `internal/domain` — catalog model (`Version`, `Artifact`, `Plan`,
-  `MinSupported`, `AuditLog`), strict SemVer 2.0.0 and SHA-256 validation, and
-  legacy platform/eligibility helpers.
-- `internal/store` — `Store` interface with two interchangeable
-  implementations and identical semantics:
-  - `MemoryStore` for tests/dev (concurrency safe, seeded channels).
-  - `PostgresStore` using `pgx/v5` (`pgxpool`) with embedded goose migrations.
-  - Schema: `updates.channels`, `updates.versions`, `updates.version_channels`,
-    `updates.artifacts`, `updates.plans`, `updates.min_supported`,
-    `updates.audit_logs`.
-  - `versions.version_core` (SemVer without build metadata) is unique, so two
-    versions that differ only in build metadata cannot coexist. `plans.salt`
-    is a random 32-hex string generated once when a plan is created and never
-    changed by updates.
+  `MinSupported`, `AuditLog`, `ReleaseTask`), strict SemVer 2.0.0 and SHA-256
+  validation, and legacy platform/eligibility helpers.
+- `internal/store` — `Store` interface with `MemoryStore` and `PostgresStore`
+  (pgx/v5 + embedded goose migrations), identical semantics:
+  - Catalog tables plus `release_tasks` (`id`, `version`, `plugin`,
+    `position`, `required`, `state`, `attempts`, `last_error`, `log`,
+    `created_at`, `updated_at`, `finished_at`, unique `(version, plugin)`).
+  - `PublishPendingVersion` performs an atomic `pending -> published`
+    transition (`WHERE status='pending'`); revoked versions can never become
+    published again.
+  - Artifact staging/readiness updates refuse to mutate artifacts of a
+    revoked version (`ErrInvalidState`).
 - `internal/rollout` — pure resolution engine (no DB/HTTP dependencies):
   - Channel aliases (`stable` -> `release`), prerelease exclusion on channels
     with `allows_prerelease=false`, strict SemVer precedence ignoring build
@@ -76,40 +88,236 @@ schema `updates`) and are embedded with `embed.FS`.
   - Candidate = published version, strictly newer than current, channel plan
     for `(channel, platform, package_kind)`, at least one ready target-matching
     artifact of kind `package_kind` (or a ready `updater` with role `updater`).
-  - Candidates are visited in SemVer descending order. A paused plan or a rate
-    `<= 0` is skipped; rate `>= 10000` is always eligible; otherwise
+  - Candidates visited in SemVer descending order. Paused plan or rate `<= 0`
+    is skipped; rate `>= 10000` is always eligible; otherwise
     `bucket = uint64(big-endian first 8 bytes of HMAC-SHA256(key=plan.salt,
     msg=install_id)) % 10000`, eligible iff `bucket < rate`. Priority checks use
-    `priority_rate_bp`; regular checks use `normal_rate_bp`. Because the salt
-    and hash input are immutable, raising a rate only adds clients and lowering
-    it only removes clients. A non-eligible newer candidate falls through to
-    the next lower eligible candidate.
+    `priority_rate_bp`; regular checks use `normal_rate_bp`. Raising a rate
+    only adds clients and lowering only removes them. Non-eligible newer
+    candidates fall through to lower eligible versions.
+  - When the client architecture is empty (used by `/internal/resolve` and
+    `/internal/resolve` with `arch` omitted), any artifact architecture is
+    accepted; the plan key `(channel, platform, package_kind)` is unchanged.
+- `internal/assetsclient` — small internal HTTP client for the assets service
+  (stage, prune, restore/revoke/delete notifications).
+- `internal/publisher` — publisher plugin registry and background worker:
+  - Plugins implement `Plugin` and are registered in a `Registry`;
+    `DefaultRegistry()` provides `assets.stage`, `artifact.verify`,
+    `assets.prune`.
+  - `Worker.ProcessTasks(ctx)` runs one deterministic pass and is exported for
+    tests; `Worker.Run(ctx)` polls (`UPDATES_TASK_POLL_INTERVAL`), processes on
+    startup and wakes immediately when a webhook/retry enqueues work.
 - `internal/api` — Echo v5 handlers mounted on a servicekit server:
   - `v1_updates.go`: `/v1/updates/check`, `/v1/updates/recheck`,
     `/v1/updates/notices`.
-  - `legacy_latest.go`: `GET/HEAD /latest` Tauri manifest.
-  - `legacy_read.go`: `/api/health`, `/api/versions*`, `/api/downloads/*`.
-  - `legacy_admin.go`: `/api/admin/*`.
-  - `v1_admin.go`: `/v1/admin/*`.
-- `cmd/updates/main.go` — configuration, store setup, migrations, route
-  registration, graceful `Run(ctx)`, and the `migrate` subcommand.
+  - `internal.go`: `/internal/resolve`, `/internal/artifacts`,
+    `/internal/artifacts/{id}`.
+  - `ingest.go` / `legacy_webhook.go` / `webhooks.go`: GitHub and legacy
+    release webhooks, tag/channel recognition, asset classification, release
+    deduplication, task creation.
+  - `tasks.go`: `/v1/admin/versions/{version}/tasks`,
+    `/v1/admin/versions/{version}/readiness`,
+    `/v1/admin/tasks/{id}/retry`.
+  - `legacy_latest.go`, `legacy_read.go`, `legacy_admin.go`, `v1_admin.go`:
+    legacy and v1 public/admin surfaces.
+- `cmd/updates/main.go` — configuration, store + migrations, assets client,
+  publisher worker goroutine, servicekit server, graceful shutdown, `migrate`
+  subcommand.
 
-### Force update and repair gating
+### Publisher task pipeline
 
-A `min_supported` rule applies when the client's current version is strictly
-lower than `min_version` (SemVer precedence) and the rule is active. A rule is
-**suspended** when the version named by `min_version` does not exist or is not
-`published` (in particular, when it has been revoked). Revoking a version
-therefore disables recommendations for it (status filter) and automatically
-suspends any force rule that references it.
+Every accepted release creates a `pending` version and these tasks in order:
 
-- If the recommended version has at least one ready target-matching artifact
-  with role `repair`: `force_update=true`, `repair=null`.
-- Otherwise: `force_update=false` and `repair` is
-  `{available:false, message, help_url?, manual_download_url?}` using
-  `UPDATES_HELP_URL` (URLs omitted when empty).
-- No recommendation: never forces; if the active rule still breaches, the
-  repair guidance block is returned.
+| Position | Plugin            | Required | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------- | ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0        | `assets.stage`    | yes      | Calls `POST {ASSETS_INTERNAL_URL}/internal/releases/{version}/stage` with service bearer and `{release_tag, release_id, channels, artifacts:[{filename, url, size_bytes, sha256?, signature_filename?, signature?}]}`. Expected `200 {version, stored:[{filename, size_bytes, sha256, relative_path, content_type}]}`. Updates artifact `sha256`, `size_bytes`, `relative_path`, `content_type`, sets `ready=true` for stored artifacts and `ready=false` for the rest. Assets URL empty or non-2xx fails the task with a retryable error. |
+| 1        | `artifact.verify` | yes      | Validates every artifact has safe filename, `size_bytes > 0`, valid platform/architecture/kind/roles and a valid SHA-256; updater artifacts (kind `updater` or role `updater`) also need a non-empty signature. Sets artifact readiness (`false` for invalid). Fails if any issue exists or a represented platform has neither a valid updater nor a valid non-updater artifact.                                                                                                                                                           |
+| 2        | `assets.prune`    | no       | Computes `keep_versions` = last 3 published versions by SemVer descending per channel (`release`, `beta`, `canary`) union all `pending` versions, then calls `POST {ASSETS_INTERNAL_URL}/internal/prune {keep_versions:[...]}`. Failure is logged in the task but never blocks publish.                                                                                                                                                                                                                                                    |
+
+Tasks are claimed atomically (`pending -> running`, `attempts` incremented on
+claim) and finished as `succeeded` or `failed` with `last_error` and `log`.
+Tasks run in `position` order; a pending task only runs after all earlier
+required tasks succeeded. `Worker.ProcessTasks` then checks all required tasks
+are `succeeded` and calls `PublishPendingVersion` (`status=pending` only,
+`published_at` set when null, revision bumped). The version is reloaded before
+every task and before the publish transition; if it was revoked, no further
+tasks run and the publish transition fails safely. Completing a task only
+updates the task row and never changes a revoked version.
+
+`POST /v1/admin/tasks/{id}/retry` (`ADMIN_TOKEN`, `X-Axl-Operator`, audited as
+`task_retry`) resets a `failed` task to `pending` while keeping its `attempts`
+count and clearing `last_error`/`finished_at`; only tasks of `pending` versions
+are retryable (`409 task_not_retryable`, `409 version_not_pending`).
+
+Cross-service notifications are best-effort (failures logged, never fail the
+local admin action): v1/legacy revoke -> `POST /internal/releases/{version}/revoke`,
+legacy restore -> `POST /internal/releases/{version}/restore`, legacy delete ->
+`DELETE /internal/releases/{version}`. When `ASSETS_INTERNAL_URL` is empty
+notifications are skipped. No notification is sent on auto-publish (channels
+are passed in the stage request). No `mirror.sync` task is created in this
+milestone; mirrors are expected to derive desired state from
+`/internal/artifacts`.
+
+### Release webhooks and ingestion
+
+Both webhooks share one ingestion pipeline and return:
+
+- `202 {"status":"ignored","reason":"..."}` for drafts, unsupported events/
+  actions, disallowed repositories, unrecognized tags and releases with no
+  launcher-relevant assets.
+- `202 {"status":"duplicate","version":"..."}` when the version exists with the
+  same `release_id` or the `release_id`/SemVer core is already present for the
+  same release. No new tasks are created and revoked versions are never
+  resurrected.
+- `409 release_conflict` error envelope when the version string exists with a
+  different `release_id`, another version already owns the `release_id`, or a
+  different release has the same SemVer core.
+- `202 {"status":"accepted","version":"...","release_id":<id>}` after creating
+  the `pending` version, artifacts and three release tasks and waking the
+  worker.
+
+#### `POST /api/webhooks/github`
+
+- Requires non-empty `GITHUB_WEBHOOK_SECRET`; otherwise
+  `503 webhook_unconfigured`.
+- Verifies `X-Hub-Signature-256: sha256=<hex>` HMAC-SHA256 over the exact raw
+  body; missing/invalid -> `401 invalid_signature`.
+- `X-GitHub-Event` (when present) must be `release`, otherwise `202 ignored`.
+- Payload: `action`, `repository.full_name`, `release.id`, `release.tag_name`,
+  `release.prerelease`, `release.draft`, `release.name`, `release.body`,
+  `release.assets[]` (`name`, `size`, `browser_download_url`, `content_type`,
+  `digest`). Accepted actions: `published` and `released`; other actions and
+  `release.draft == true` are ignored. `release.id` must be positive.
+- Tag recognition:
+  - Tag must match `^v?<strict SemVer>$` (leading `v` stripped for the
+    version string); otherwise ignored `unrecognized_tag`.
+  - Non-prerelease stable tags (and semver without prerelease) -> channels
+    `["release"]`.
+  - Prerelease tags (GitHub `prerelease=true` and/or semver prerelease) match
+    `UPDATES_BETA_TAG_REGEX` -> `beta` and/or
+    `UPDATES_CANARY_TAG_REGEX` -> `canary`; tags/versions listed in
+    `UPDATES_APPROVED_PRERELEASE` also get `beta`. No match ->
+    ignored `unrecognized_tag`.
+- `title` = `release.name` or `Axolotl <version>`; `notes` = `release.body`;
+  `release_tag` = `release.tag_name`; `release_id` = `release.id`;
+  `published_at` stays `null` until auto-publish.
+
+#### `POST /api/webhook/release` (legacy signing and payload)
+
+- Secret: `WEBHOOK_SECRET` or fallback `GITHUB_WEBHOOK_SECRET`; empty ->
+  `503 webhook_unconfigured`.
+- Headers: `X-Webhook-Timestamp` (Unix seconds; missing/non-integer ->
+  `400 invalid_webhook_timestamp`) and `X-Webhook-Signature:
+  sha256=<hex>` where the HMAC-SHA256 message is
+  `timestamp + "." + rawBody` over the exact raw bytes.
+- Timestamps outside ±`WEBHOOK_MAX_AGE_SECONDS` (default 300s) or invalid
+  signatures -> `401 invalid_signature` (deviation from the old server's
+  `400 stale_webhook`/`401 invalid_webhook_signature` codes per the task
+  contract).
+- Accepted payload (`docs/compat/legacy-contracts.md` §1.7):
+  - `event_id` (optional here, ≤255 bytes when present), `version`, `tag`
+    (must equal `version` or `v`+`version`; `release.tag_name` must match when
+    present), `channel` (`release`, `beta`, `canary`; `release` rejects
+    prerelease with `400 prerelease_release`, `beta` requires prerelease with
+    `400 stable_beta`; omitted channel falls back to tag recognition),
+    `force_update` (optional bool; explicit `null` -> `400
+    invalid_force_update`).
+  - `release`: `id` (>0, required), `tag_name`, `body`, `draft`,
+    `published_at` (RFC3339Nano when present), `assets[]` (same shape as
+    GitHub assets).
+  - `catalog` (optional extension; when present maps explicit metadata):
+    `version`, `files[{filename,size,sha256,downloadUrl}]`,
+    `artifacts[{filename,kind,platform,architecture,targetPlatforms|
+    target_platforms,signatureFilename|signature_filename,variant,
+    display_name,sort_order,is_public}]`.
+    - Legacy Tauri updater targets (`windows-x86_64`, `darwin-aarch64`, ...)
+      and package platforms (`windows`, `macos`, `linux`) are normalized to
+      the v1 `platform`/`arch`/`target_platforms` model.
+    - Signature files referenced by `signatureFilename` are fetched at
+      ingestion and stored as the artifact's `signature` attribute; signature
+      files are not separate artifact rows.
+    - Without a catalog, assets fall back to the automatic classification
+      below.
+- Legacy successful ingestion returns the same `202 {"status":"accepted",
+  "version":"...","release_id":...}` shape as GitHub (async pending publish;
+  the old synchronous `published` response is intentionally not returned).
+- Drafts are ignored `202 ignored`, duplicates/conflicts follow the shared
+  rules.
+
+#### Automatic asset classification (defaults)
+
+Applied to GitHub `release.assets[]` and legacy fallback assets. Files ending
+in `.sig` are signature attachments paired with `<base filename>` (signature
+content fetched over HTTP with a 64 KiB limit; failures leave the signature
+empty so `artifact.verify` fails). Metadata files (`.txt`, `.json`, etc.) are
+skipped.
+
+| Filename pattern (case-insensitive)                                                           | Kind        | Roles               | Install method       |
+| --------------------------------------------------------------------------------------------- | ----------- | ------------------- | -------------------- |
+| contains `updater`, or ends `.nsis.zip` / `.msi.zip` / `.tar.gz` / `.appimage.tar.gz`         | `updater`   | `["updater"]`       | `in_app_updater`     |
+| ends `.exe`, `.msi`, `.dmg`, `.pkg`, `.deb`, `.rpm`, or `.zip` containing `setup`/`installer` | `installer` | `["full","repair"]` | `external_installer` |
+| other `.zip` or `.appimage`                                                                   | `portable`  | `["full"]`          | `external_installer` |
+
+Everything else is ignored. Platform inference: `.exe`/`.msi`/`.nsis.zip`/
+`.msi.zip`/`windows`/`win*`/`nsis` -> `windows`; `.dmg`/`.pkg`/`darwin`/`macos`/
+`osx`/`.app.`/`mac-` -> `darwin`; `.deb`/`.rpm`/`linux`/`appimage` -> `linux`;
+generic `.tar.gz` defaults to `linux`, other generic packages to `windows`.
+Architecture: `aarch64`/`arm64` -> `aarch64`; `x86_64`/`x64`/`amd64`/
+`x86-64` -> `x86_64`; `universal` on darwin -> `universal`; default `x86_64`.
+Non-universal updater artifacts get `target_platforms =
+[<platform>-<arch>]`. `sha256` comes from GitHub `digest` (`sha256:<hex>`)
+when well-formed, otherwise remains empty for `assets.stage` to fill.
+`source_url` stores `browser_download_url`. Classification rules are fixed
+defaults in this milestone (only tag patterns are configurable via env).
+
+### Internal service endpoints
+
+Protected by `Authorization: Bearer <INTERNAL_SERVICE_TOKEN>` (constant-time
+compare; `503 service_auth_unconfigured` when unset, `401` on missing/wrong).
+The gateway is responsible for blocking `/internal/*` publicly; these routes
+are mounted on the service HTTP listener.
+
+- `POST /internal/resolve` — body
+  `{version, channel, platform, arch?, package_kind, install_id, priority?, source?}`.
+  `arch` is optional (empty/omitted accepts any artifact architecture; plan
+  lookup is unchanged). Runs the same rollout resolver as
+  `/v1/updates/check`. Returns `200 {channel, recommended: <recommendation> |
+  null, force_update, repair, notices, revision, checked_at}` (at minimum
+  `recommended.version`/null and `revision`; the recommendation object is the
+  same shape as `/v1/updates/check`). Validation errors return `400` in the
+  `ClientContextError` envelope (`error.code = invalid_client_context`,
+  `missing_fields`, `invalid_fields`); malformed JSON returns `400
+  invalid_request`.
+- `GET /internal/artifacts` — returns
+  `{artifacts:[{id, version, filename, size_bytes, sha256, signature?,
+  platform, target_platforms?, arch, package_kind, kind, roles, ready,
+  revoked, published_at?, url_origin, url_github}]}` for public artifacts of
+  non-draft versions (`pending`, `published`, `revoked`), ordered by version
+  SemVer descending. `package_kind` is the artifact kind. `url_origin =
+  <PUBLIC_DIST_BASE_URL>/dist/<version>/<filename>`; `url_github =
+  https://github.com/<GITHUB_REPO>/releases/download/<release_tag>/<filename>`
+  when the version has a `release_tag`, otherwise `null`. Signature files are
+  attributes (`signature`), not separate artifact rows. `revoked` is true for
+  artifacts of revoked versions.
+- `GET /internal/artifacts/{id}` — `200 {artifact:{...}}` for the same
+  visibility rules, or `404 artifact_not_found` envelope.
+
+### Publisher admin endpoints
+
+- `GET /v1/admin/versions/{version}/tasks` (`ADMIN_TOKEN`) ->
+  `{"tasks":[{id,version,plugin,position,required,state,attempts,last_error,
+  log,created_at,updated_at,finished_at?}]}`.
+- `GET /v1/admin/versions/{version}/readiness` (`ADMIN_TOKEN`) ->
+  `{version,status,ready,required_tasks,required_succeeded,tasks,platforms:{
+  <platform>:{artifacts,ready_artifacts,ready}}}`. Overall `ready` requires all
+  required tasks succeeded and every represented platform having at least one
+  ready artifact; per-platform `ready` means at least one ready artifact.
+- `POST /v1/admin/tasks/{id}/retry` (`ADMIN_TOKEN`, `X-Axl-Operator`, audited
+  `task_retry`) — see pipeline section.
+- `GET /v1/admin/versions/{version}` detail additively includes `tasks` and
+  `readiness` alongside the previous detail fields. `GET /v1/admin/versions`
+  list items keep the contract `VersionSummary` fields (`channels` included);
+  task/readiness details are exposed via the endpoints above and detail view.
 
 ### v1 update check client context
 
@@ -126,46 +334,37 @@ suspends any force rule that references it.
 | `X-Axl-Install-Id`   | trimmed non-empty, <=128 chars, `[A-Za-z0-9._:-]`           |
 | `X-Axl-Priority`     | optional; `true`/`false` (case-insensitive), default false  |
 
-`/v1/updates/notices` only requires `X-Axl-Version` and `X-Axl-Channel`
-(matching `packages/contracts/spec/updates.v1.yaml`).
+`/v1/updates/notices` only requires `X-Axl-Version` and `X-Axl-Channel`.
 
 Invalid context never returns `204`/up-to-date. All missing and invalid fields
 are collected and returned as HTTP 400 with the contract
 `ClientContextError` shape (top-level `missing_fields` and `invalid_fields`
 alongside the shared `error` envelope; `error.code` is
-`invalid_client_context`, message `Client context is missing or invalid.`):
-
-```json
-{
-  "error": {
-    "code": "invalid_client_context",
-    "message": "Client context is missing or invalid.",
-    "request_id": "..."
-  },
-  "missing_fields": ["X-Axl-Version"],
-  "invalid_fields": [
-    { "field": "X-Axl-Platform", "reason": "must be one of windows, linux, darwin" }
-  ]
-}
-```
-
+`invalid_client_context`, message `Client context is missing or invalid.`).
 For `/v1/updates/recheck`, body validation errors (`target_version`,
-`artifact_sha256`, malformed JSON as `body`) are appended to the same
-`missing_fields`/`invalid_fields` lists.
+`artifact_sha256`, malformed JSON as `body`) are appended to the same lists.
 
-`/v1/updates/recheck` reasons: `revoked` (target version revoked),
-`recommendation_changed` (target missing, not published, or not the current
-recommendation), `artifact_unavailable` (no ready matching artifact with that
-SHA-256 for the client target), or `unverifiable` is reserved by the contract
-and not currently emitted. `installable:true` omits `reason`. The endpoint
-returns 200 even when not installable. `revision` is a deterministic SHA-256
-over the recommendation content, artifacts, force/repair state, notices and
-target context (not `checked_at` or `install_id`).
+`/v1/updates/recheck` reasons: `revoked`, `recommendation_changed`,
+`artifact_unavailable` (`unverifiable` reserved but not emitted). `installable:
+true` omits `reason`; HTTP 200 even when not installable. `revision` is a
+deterministic SHA-256 over the recommendation content, artifacts, force/repair
+state, notices and target context (not `checked_at` or `install_id`).
+`recommendation.size_bytes` is the primary artifact size; `upgrade_method`,
+`instructions_url` and `upgrade_hint` come from the primary artifact.
 
-`recommendation.size_bytes` is the size of the primary artifact (first
-non-updater preferred, then first). `upgrade_method`,
-`instructions_url` and `upgrade_hint` come from the primary artifact
-(`in_app_updater` when only an updater artifact is available).
+### Force update and repair gating
+
+A `min_supported` rule applies when the current version is strictly lower than
+`min_version` and the rule is active. The rule is suspended when the version
+named by `min_version` does not exist or is not `published` (including when
+revoked). Revoking a version disables recommendations for it (status filter)
+and automatically suspends force rules referencing it.
+
+- Recommended version has a ready target-matching artifact with role
+  `repair`: `force_update=true`, `repair=null`.
+- Otherwise: `force_update=false` and `repair = {available:false, message,
+  help_url?, manual_download_url?}` using `UPDATES_HELP_URL` (URLs omitted when
+  empty). No recommendation never forces.
 
 ### API summary
 
@@ -177,161 +376,124 @@ Legacy public:
 - `GET/HEAD /latest` — Tauri manifest or `204`. Header precedence
   `X-Axolotl-Channel/Platform/Version` over query
   `channel/platform/current_version`; empty header falls back to query.
-  Defaults: channel `release`, platform all, no current filter. Only
-  `release`/`beta` (anything else -> `400 invalid_channel`); invalid
-  `current_version` -> `400 invalid_version`. Unknown platform simply matches
-  nothing -> `204`. Windows x86_64 clients never fall back to an ARM64-only
-  updater; if a newer version only has `windows-aarch64`, older compatible
-  versions are considered. Manifest `platforms` map keys are Tauri target ids
-  (`windows-x86_64`, ..., `darwin-aarch64`); a universal macOS updater maps to
-  both Darwin targets unless another updater claims `darwin-x86_64`.
-  Conflicting entries for the same platform yield
-  `500 ambiguous_updater_platform`. `ETag` is `"<sha256(json)>"`; weak/list/
-  `*` `If-None-Match` yields `304`; `Vary: X-Axolotl-Channel,
-  X-Axolotl-Platform, X-Axolotl-Version` on every response; cache policy
-  follows the legacy matrix (query mode public CDN-cacheable for 200/204/304,
-  header mode `private` unless `LATEST_CDN_HEADER_CACHE_KEY=true`, `no-store`
-  for errors, `Authorization` or `Cookie`).
-  **Decision:** legacy `/latest` ignores staged rollout plans (rates, pauses,
-  salts) and serves full legacy channel releases derived from version channel
-  membership (`release` stable; `beta` stable or beta prerelease).
+  `release` selects stable releases; `beta` selects stable or beta
+  prereleases. Only `release`/`beta` channels (`400 invalid_channel`);
+  invalid `current_version` -> `400 invalid_version`; unknown platform -> no
+  match -> `204`. Windows x64 never falls back to ARM64-only updaters.
+  Universal macOS updater maps to both Darwin targets unless another updater
+  claims `darwin-x86_64`; conflicting entries -> `500
+  ambiguous_updater_platform`. `ETag` is `"<sha256(json)>"`; weak/list/`*`
+  `If-None-Match` -> `304`; `Vary: X-Axolotl-Channel, X-Axolotl-Platform,
+  X-Axolotl-Version` on every response; cache policy follows the legacy matrix
+  (query mode public CDN-cacheable for 200/204/304, header mode `private`
+  unless `LATEST_CDN_HEADER_CACHE_KEY=true`, `no-store` for errors,
+  `Authorization` or `Cookie`). Legacy `/latest` ignores staged rollout plans.
 - `GET/HEAD /api/versions` (`{"versions":[...]}` descending SemVer, all
   statuses) and `GET/HEAD /api/versions/:version` (exact lookup, 404
-  `version_not_found`, no strict SemVer validation on the path). `channel` is
-  derived: `"release"` if the version belongs to `release`, otherwise its
-  first channel, defaulting to `"release"`. Artifacts omit database ids and
-  expose legacy fields (`platform`, `target_platforms`, `architecture`,
-  `kind`, `variant`, `display_name`, `sort_order`, `is_public`, `filename`,
-  `relative_path`, `size`, `sha256`, `signature`, `signature_filename`,
-  `content_type`). `release_tag`/`release_id` are emitted as strings like the
-  legacy model (`""` when unset).
-- `GET/HEAD /api/downloads/latest?channel=&include_updater=&include_revoked=`
-  and `GET/HEAD /api/downloads/:version?...`, plus `OPTIONS /api/downloads/*`
-  -> 200 empty. `channel` defaults to `release` (`release|beta` only);
-  `include_updater`/`include_revoked` are true only for case-insensitive
-  literal `true`. `include_revoked=true` requires `ADMIN_TOKEN` (401
-  `invalid_admin_token`, 503 `auth_not_configured`); on `latest` it only adds
-  the auth gate and still selects published versions only. `:version` allows
-  revoked only with auth + `include_revoked=true`; drafts/pending return 404.
-  Filtering excludes non-public, `signature` kind, updater unless
-  `include_updater`, and artifacts failing legacy metadata validation.
-  Ordering: platform `windows` < `macos` < `linux`, kind `installer` <
-  `portable` < `updater`, Windows `x86_64` before `aarch64`, then
-  `sort_order`, then label (`display_name` or filename). `ETag` is the bare
-  64-hex SHA-256 of the response JSON; `Cache-Control: no-cache, max-age=0,
-  must-revalidate`; CORS `Access-Control-Allow-Origin: *` etc. on GET/HEAD/
-  OPTIONS. `downloads` is always `[]`, never `null`. No `401/404/204` body
-  except the shared error envelope on errors.
+  `version_not_found`, no strict SemVer validation on path). `channel` derives
+  as `release` when present, else first channel, default `release`. Legacy
+  artifact fields omit DB ids; `release_tag`/`release_id` emitted as strings.
+- `GET/HEAD /api/downloads/latest` and `/api/downloads/:version` plus
+  `OPTIONS /api/downloads/*` -> 200 empty. Channel default `release`
+  (`release|beta`); `include_updater`/`include_revoked` true only for
+  case-insensitive literal `true`. `include_revoked=true` requires
+  `ADMIN_TOKEN` (401 `invalid_admin_token`, 503 `auth_not_configured`); latest
+  still selects published only; `:version` allows revoked only with auth +
+  flag. Filters exclude non-public, `signature` kind, updater unless included
+  and invalid metadata. Ordering: platform `windows` < `macos` < `linux`, kind
+  `installer` < `portable` < `updater`, Windows `x86_64` before `aarch64`,
+  then `sort_order`, then label. `ETag` is bare 64-hex SHA-256 of response
+  JSON; `Cache-Control: no-cache, max-age=0, must-revalidate`; CORS headers.
+  `downloads` is always `[]`.
 
 Legacy admin (`Authorization: Bearer <ADMIN_TOKEN>`, constant-time compare;
-missing config -> `503 auth_not_configured`; wrong token -> `401
+missing config `503 auth_not_configured`, wrong token `401
 invalid_admin_token`):
 
-- Body is empty or a JSON object with optional `operator` (default `admin`,
-  trimmed 1..128 runes) and `reason` (string); invalid/null/non-object ->
-  `400 invalid_admin_metadata`. Version path must be strict SemVer -> `400
-  invalid_version`. Per-version mutation lock -> `409 version_busy`.
-- `POST /api/admin/versions/:version/revoke` — sets status `revoked`,
-  `revoked_at`, `revoke_reason`; optional `notice:{title,impact,remediation,
-  advisory_url}` extension stores public notice fields; returns
-  `{"status":"revoked","version":"..."}`. Audit action `revoke`.
-- `POST /api/admin/versions/:version/restore` — validates every artifact and
-  requires signed updaters else `400 artifact_validation_failed`; sets
-  `published`, clears revocation, sets `published_at` when nil. This is the
-  legacy compatibility exception to the "revoked is terminal" rule (there is
-  no v1 admin restore). Returns `{"status":"published","version":"..."}`.
-  Audit action `restore`.
-- `PATCH /api/admin/versions/:version/force-update` — body requires non-null
-  boolean `force_update` (`400 invalid_force_update`); only `published` or
-  `revoked` versions (`409 invalid_version_state`); returns `{version,status,
-  force_update,idempotent}`; audits `force_update_enabled`/
-  `force_update_disabled` only when changed. No local manifest file check
-  (the new service has no local distribution directory).
-- `DELETE /api/admin/versions/:version` — deletes the version (cascade
-  artifacts, plans, channel memberships), audits `delete_version`, returns
-  `{status:"deleted",version,idempotent:false,deleted_artifacts,
-  deleted_webhook_events:0,channel_pointers:{},files_cleanup_pending:false}`.
-  `POST .../cleanup` returns the legacy idempotent response when the version
-  is absent (`409 version_exists` when present).
-- Every successful write sets `Cache-Control: no-store`. Audit rows include
+- Body empty or JSON object with optional `operator` (default `admin`, trimmed
+  1..128 runes) and `reason` (string); invalid -> `400
+  invalid_admin_metadata`. Version path strict SemVer -> `400 invalid_version`.
+  Per-version mutation lock -> `409 version_busy`.
+- `POST /api/admin/versions/:version/revoke` — revoked + optional `notice:
+  {title,impact,remediation,advisory_url}` extension; response
+  `{"status":"revoked","version":"..."}`; audit `revoke`.
+- `POST /api/admin/versions/:version/restore` — validates artifacts/signed
+  updaters (`400 artifact_validation_failed`), publishes and clears
+  revocation (legacy-only exception to terminal revoked); response `{"status":
+  "published","version":"..."}`; audit `restore`.
+- `PATCH /api/admin/versions/:version/force-update` — requires non-null bool
+  `force_update`; `published`/`revoked` only; response `{version,status,
+  force_update,idempotent}`; audits `force_update_enabled`/`disabled` when
+  changed.
+- `DELETE /api/admin/versions/:version` — deletes version (cascades
+  artifacts/plans/tasks), audit `delete_version`, legacy response shape.
+  `POST .../cleanup` returns idempotent response when absent (`409
+  version_exists` when present).
+- Successful writes set `Cache-Control: no-store`. Audit rows expose
   `operator`, `action`, `version`, `channel`, `reason`, `request_id`,
-  `ip_address`, `created_at` (internal `before`/`after` JSONB are stored, not
-  exposed on the legacy endpoint).
+  `ip_address`, `created_at` (internal before/after JSONB not exposed).
 - `GET/HEAD /api/admin/audit-logs` -> `{"logs":[...]}` newest first (optional
   `limit` 1..1000).
-- `GET/ANY /api/admin/stats*` -> `501 not_implemented` stub (M6 follow-up).
-- Version object fields in legacy responses keep the old shape (no `title`).
+- `GET/ANY /api/admin/stats*` -> `501 not_implemented` stub (M6).
 
-v1 admin (`ADMIN_TOKEN` via `servicekit.AdminAuth` until OIDC RBAC in M6;
-`X-Axl-Operator` header defaults to `admin`; all mutations audit their
-operation; missing `If-Match` -> `400 if_match_required`, mismatch ->
-`409 revision_conflict` with `error.details.current_revision`):
+v1 admin (`ADMIN_TOKEN` via `servicekit.AdminAuth` until OIDC RBAC; operator
+`X-Axl-Operator` default `admin`; all mutations audited; `If-Match` required
+for mutations, missing -> `400 if_match_required`, mismatch -> `409
+revision_conflict` with `error.details.current_revision`):
 
 - `GET /v1/admin/versions` — filters `version`, `channel`, `platform`,
-  `status`, `limit` (1..100, default 20), `cursor` (opaque base64url of the
-  last version). Ordered SemVer descending. Response `{items:[VersionSummary],
-  next_cursor}`.
-- `POST /v1/admin/versions` — creates a `draft` at revision 1 (`201`,
-  `ETag: "<revision>"`). Strict SemVer; duplicate version string or SemVer
-  core (build metadata ignored) -> `409 version_exists`; invalid document ->
-  `400 invalid_version_document` / `invalid_version` / `invalid_channel` /
-  `invalid_artifact`. Optional `artifacts` use `ArtifactWrite`; this
-  implementation also accepts extension fields `target_platforms`, `variant`,
+  `status`, `limit` (1..100 default 20), `cursor`; ordered SemVer descending;
+  `{items:[VersionSummary], next_cursor}`.
+- `POST /v1/admin/versions` — draft at revision 1 (`201`, `ETag: "<rev>"`);
+  duplicate version or SemVer core -> `409 version_exists`; optional artifacts
+  accept contract fields plus extensions (`target_platforms`, `variant`,
   `display_name`, `sort_order`, `is_public`, `signature_filename`,
   `content_type`, `roles`, `install_method`, `instructions_url`,
-  `upgrade_hint`, `ready` so rollout/repair behaviour can be configured
-  before the publisher pipeline exists. Defaults: roles `updater` for kind
-  `updater` else `full`; install method `in_app_updater` for updaters,
-  `system_managed` for `system_managed`, `external_installer` otherwise;
-  `is_public=true`; `ready=false`.
-- `GET /v1/admin/versions/{version}` — full detail: all `VersionSummary`
-  fields plus `force_update`, `minimum_version`, `created_at`, `updated_at`,
-  `plans`, and revocation fields. `ETag: "<revision>"`.
-- `PATCH /v1/admin/versions/{version}` — requires `If-Match`; accepts
-  `title`, `notes`, `channels`; increments revision. `artifacts` is rejected
-  with `400 artifacts_immutable` (publish a new version instead). Empty
-  update -> `400 invalid_version_update`.
+  `upgrade_hint`, `ready`). Defaults: roles `updater`/`full`, install method
+  by kind, `is_public=true`, `ready=false`.
+- `GET /v1/admin/versions/{version}` — full detail plus `tasks`/`readiness`;
+  `ETag: "<rev>"`.
+- `PATCH /v1/admin/versions/{version}` — `title`, `notes`, `channels`;
+  `artifacts` rejected `400 artifacts_immutable`; empty update `400
+  invalid_version_update`.
 - `GET /v1/admin/versions/{version}/plans` -> `{"plans":[ChannelPlan]}`.
 - `PUT /v1/admin/versions/{version}/plans/{channel}/{platform}/{package_kind}`
-  — requires `If-Match` matching the **version** revision per the contract;
-  validates rates `0..10000` and `priority_rate_bp >= normal_rate_bp` (`400
-  invalid_plan`); creates or updates the plan while keeping the original salt
-  immutable and bumping the version revision (response `ETag` is the new
-  version revision). Also adds the channel to the version's channel set.
+  — requires version `If-Match`; rates `0..10000`,
+  `priority_rate_bp >= normal_rate_bp` (`400 invalid_plan`); keeps salt
+  immutable and bumps version revision (`ETag` new revision).
 - `POST /v1/admin/versions/{version}/revoke` — requires `If-Match`; optional
-  JSON body with `reason` and notice fields (top-level or nested `notice`);
-  revoked is terminal in v1 (`409 version_revoked` if already revoked);
-  returns `VersionSummary`, new `ETag`.
-- `PUT /v1/admin/min-supported/{channel}/{target}` (contract route; target
-  e.g. `windows-x86_64`, stored as wildcard package kind `*`) and
-  `PUT /v1/admin/min-supported/{channel}/{platform}/{package_kind}`
-  (prompt/3-segment variant). Both require `If-Match` (`"0"` when creating);
-  validates channel and strict SemVer `min_version`; bump the rule revision on
-  update. Resolver lookup precedence: exact `(channel, platform, package_kind)`
-  -> `(channel, platform-arch, package_kind)` -> wildcard package kinds.
-  `GET /v1/admin/min-supported` (extension) returns `{rules:[...]}`.
-- `POST /api/webhook/release` and `POST /api/webhooks/github` ->
-  `501 not_implemented` (M4).
+  `reason` and notice fields; terminal (`409 version_revoked`); returns
+  `VersionSummary`.
+- `PUT /v1/admin/min-supported/{channel}/{target}` and 3-segment
+  `PUT /v1/admin/min-supported/{channel}/{platform}/{package_kind}` — require
+  `If-Match` (`"0"` to create); strict SemVer; revision increments. Resolver
+  lookup precedence: exact `(channel, platform, package_kind)` ->
+  `(channel, platform-arch, package_kind)` -> wildcard package kinds. `GET
+  /v1/admin/min-supported` returns `{rules:[...]}`.
+- Task endpoints documented above.
 
-Not implemented in this milestone and intentionally stubbed: GitHub webhook
-verification/processing, release publisher worker, plugin tasks, mirror/asset
-staging calls, analytics collection and stats API. Distribution `/dist/*`
-serving lives in the assets/mirrors services. Rate limiting is enforced by the
-gateway; the legacy in-process `/api/*` rate limiter is not ported. Legacy
-CORS headers are emitted only for `/api/downloads/*` as before.
+Webhook and internal routes are documented in their sections above.
 
-## Schema deviations / notes
+## Schema notes / deviations
 
-- Added `updates.version_channels(version, channel)` to retain channel
-  membership independently of plans (needed for drafts created via the v1
-  admin API and for legacy version channel derivation). `PUT` plan also inserts
-  the membership.
-- Added `updates.versions.revocation_title` (optional notice title extension)
-  and `updates.min_supported.revision` (contract `If-Match` concurrency).
-- Added `updates.artifacts.position` (insertion order for deterministic API
-  output) in addition to the contract fields.
-- `release_id` is `BIGINT` in storage but legacy endpoints emit it as a string
-  matching the old API model.
+- Added `updates.version_channels(version, channel)` for channel membership
+  independent of plans.
+- Added `updates.versions.revocation_title`, `updates.min_supported.revision`,
+  `updates.artifacts.position`, `updates.artifacts.source_url`, and
+  `updates.release_tasks` (migration `00002_release_tasks.sql`).
+- `release_id` is `BIGINT` in storage; legacy endpoints emit it as a string.
+- `PUBLIC_DIST_BASE_URL` now defaults to the origin `https://dist.axlmc.org`
+  and artifact URLs include `/dist`; a configured base ending in `/dist` is
+  accepted without doubling the segment.
+- Legacy `/api/webhook/release` uses the new async `accepted` response and
+  unified `401 invalid_signature` for bad signatures/stale timestamps and
+  `503 webhook_unconfigured` for a missing secret.
+- Automatic asset classification patterns are fixed defaults; only tag
+  recognition regexes and approved prereleases are env-configurable.
+- No `mirror.sync` task is created; mirrors read `/internal/artifacts`.
+- Analytics collection and stats APIs remain unimplemented (`501`); rate
+  limiting is handled by the gateway; legacy CORS headers apply only to
+  `/api/downloads/*`.
 
 ## Tests
 
@@ -342,6 +504,8 @@ go test -race -count=1 ./...
 go build ./...
 ```
 
-Tests use `MemoryStore` and `httptest` (no network). PostgreSQL integration
-tests in `internal/store` are skipped unless `TEST_DATABASE_URL` is set; when
-set they apply the embedded migrations and exercise the PostgreSQL store.
+Tests use `MemoryStore`, `httptest` fakes for GitHub assets and the assets
+service, and run without network access. PostgreSQL integration tests in
+`internal/store` skip unless `TEST_DATABASE_URL` is set; when set they apply
+all embedded migrations (including `00002_release_tasks.sql`) and exercise the
+PostgreSQL store.

@@ -35,6 +35,7 @@ type MemoryStore struct {
 	plans       map[planKey]domain.Plan
 	mins        map[minKey]domain.MinSupported
 	audits      []domain.AuditLog
+	tasks       map[string]domain.ReleaseTask
 	nextAuditID int64
 }
 
@@ -46,6 +47,7 @@ func NewMemoryStore() *MemoryStore {
 		versions:    map[string]domain.Version{},
 		plans:       map[planKey]domain.Plan{},
 		mins:        map[minKey]domain.MinSupported{},
+		tasks:       map[string]domain.ReleaseTask{},
 		nextAuditID: 1,
 	}
 	for _, c := range []domain.Channel{
@@ -276,6 +278,11 @@ func (s *MemoryStore) DeleteVersion(_ context.Context, version string) (domain.V
 			delete(s.plans, key)
 		}
 	}
+	for id, t := range s.tasks {
+		if t.Version == version {
+			delete(s.tasks, id)
+		}
+	}
 	return cloneVersion(v), nil
 }
 
@@ -462,4 +469,236 @@ func (s *MemoryStore) ListAuditLogs(_ context.Context, limit int) ([]domain.Audi
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// --- release tasks & publisher transitions ---
+
+func (s *MemoryStore) CreateReleaseTasks(_ context.Context, tasks []domain.ReleaseTask) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seenID := map[string]bool{}
+	seenPlugin := map[string]bool{}
+	for _, t := range tasks {
+		if _, exists := s.tasks[t.ID]; exists || seenID[t.ID] {
+			return fmt.Errorf("duplicate task id %q", t.ID)
+		}
+		seenID[t.ID] = true
+		if _, ok := s.versions[t.Version]; !ok {
+			return ErrNotFound
+		}
+	}
+	for _, existing := range s.tasks {
+		seenPlugin[existing.Version+"\x00"+existing.Plugin] = true
+	}
+	for _, t := range tasks {
+		key := t.Version + "\x00" + t.Plugin
+		if seenPlugin[key] {
+			return fmt.Errorf("duplicate task plugin %q for version %s", t.Plugin, t.Version)
+		}
+		seenPlugin[key] = true
+	}
+	for _, t := range tasks {
+		if t.State == "" {
+			t.State = domain.TaskPending
+		}
+		if t.CreatedAt.IsZero() {
+			t.CreatedAt = time.Now().UTC()
+		}
+		if t.UpdatedAt.IsZero() {
+			t.UpdatedAt = t.CreatedAt
+		}
+		t = cloneTask(t)
+		s.tasks[t.ID] = t
+	}
+	return nil
+}
+
+func (s *MemoryStore) sortedTasksLocked(filter func(domain.ReleaseTask) bool) []domain.ReleaseTask {
+	out := make([]domain.ReleaseTask, 0, len(s.tasks))
+	for _, t := range s.tasks {
+		if filter == nil || filter(t) {
+			out = append(out, cloneTask(t))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Version != b.Version {
+			return a.Version < b.Version
+		}
+		if a.Position != b.Position {
+			return a.Position < b.Position
+		}
+		return a.ID < b.ID
+	})
+	return out
+}
+
+func (s *MemoryStore) ListReleaseTasks(_ context.Context, version string) ([]domain.ReleaseTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sortedTasksLocked(func(t domain.ReleaseTask) bool { return t.Version == version }), nil
+}
+
+func (s *MemoryStore) ListAllReleaseTasks(context.Context) ([]domain.ReleaseTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sortedTasksLocked(nil), nil
+}
+
+func (s *MemoryStore) GetReleaseTask(_ context.Context, id string) (domain.ReleaseTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok {
+		return domain.ReleaseTask{}, ErrNotFound
+	}
+	return cloneTask(t), nil
+}
+
+func (s *MemoryStore) ClaimReleaseTask(_ context.Context, id string, now time.Time) (domain.ReleaseTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok {
+		return domain.ReleaseTask{}, ErrNotFound
+	}
+	if t.State != domain.TaskPending {
+		return domain.ReleaseTask{}, ErrTaskNotPending
+	}
+	now = nowUTC(now)
+	t.State = domain.TaskRunning
+	t.Attempts++
+	t.UpdatedAt = now
+	t.FinishedAt = nil
+	s.tasks[id] = t
+	return cloneTask(t), nil
+}
+
+func (s *MemoryStore) FinishReleaseTask(_ context.Context, id, state, lastError, log string, now time.Time) (domain.ReleaseTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok {
+		return domain.ReleaseTask{}, ErrNotFound
+	}
+	if t.State != domain.TaskRunning {
+		return domain.ReleaseTask{}, ErrInvalidState
+	}
+	if state != domain.TaskSucceeded && state != domain.TaskFailed {
+		return domain.ReleaseTask{}, fmt.Errorf("invalid terminal task state %q", state)
+	}
+	now = nowUTC(now)
+	t.State = state
+	if state == domain.TaskSucceeded {
+		t.LastError = ""
+	} else {
+		t.LastError = lastError
+	}
+	t.Log = log
+	t.UpdatedAt = now
+	t.FinishedAt = &now
+	s.tasks[id] = t
+	return cloneTask(t), nil
+}
+
+func (s *MemoryStore) RetryReleaseTask(_ context.Context, id string, now time.Time) (domain.ReleaseTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok {
+		return domain.ReleaseTask{}, ErrNotFound
+	}
+	if t.State != domain.TaskFailed {
+		return domain.ReleaseTask{}, ErrTaskNotRetryable
+	}
+	now = nowUTC(now)
+	t.State = domain.TaskPending
+	t.LastError = ""
+	t.FinishedAt = nil
+	t.UpdatedAt = now
+	s.tasks[id] = t
+	return cloneTask(t), nil
+}
+
+func (s *MemoryStore) PublishPendingVersion(_ context.Context, version string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.versions[version]
+	if !ok {
+		return false, nil
+	}
+	if v.Status != domain.StatusPending {
+		return false, nil
+	}
+	now = nowUTC(now)
+	v.Status = domain.StatusPublished
+	if v.PublishedAt == nil {
+		v.PublishedAt = &now
+	}
+	v.Revision++
+	v.UpdatedAt = now
+	s.versions[version] = v
+	return true, nil
+}
+
+func (s *MemoryStore) UpdateArtifactsAfterStage(_ context.Context, version string, updates []domain.StageArtifactUpdate, now time.Time) (domain.Version, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.versions[version]
+	if !ok {
+		return domain.Version{}, ErrNotFound
+	}
+	if v.Status == domain.StatusRevoked {
+		return domain.Version{}, ErrInvalidState
+	}
+	byName := make(map[string]domain.StageArtifactUpdate, len(updates))
+	for _, u := range updates {
+		byName[u.Filename] = u
+	}
+	now = nowUTC(now)
+	for i := range v.Artifacts {
+		a := &v.Artifacts[i]
+		u, ok := byName[a.Filename]
+		if !ok || !u.Stored {
+			a.Ready = false
+			continue
+		}
+		if u.SizeBytes > 0 {
+			a.SizeBytes = u.SizeBytes
+		}
+		if u.SHA256 != "" {
+			a.SHA256 = u.SHA256
+		}
+		if u.RelativePath != "" {
+			a.RelativePath = u.RelativePath
+		}
+		if u.ContentType != "" {
+			a.ContentType = u.ContentType
+		}
+		a.Ready = true
+	}
+	v.UpdatedAt = now
+	s.versions[version] = v
+	return cloneVersion(v), nil
+}
+
+func (s *MemoryStore) UpdateArtifactsReadiness(_ context.Context, version string, ready map[string]bool, now time.Time) (domain.Version, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.versions[version]
+	if !ok {
+		return domain.Version{}, ErrNotFound
+	}
+	if v.Status == domain.StatusRevoked {
+		return domain.Version{}, ErrInvalidState
+	}
+	now = nowUTC(now)
+	for i := range v.Artifacts {
+		if flag, ok := ready[v.Artifacts[i].Filename]; ok {
+			v.Artifacts[i].Ready = flag
+		}
+	}
+	v.UpdatedAt = now
+	s.versions[version] = v
+	return cloneVersion(v), nil
 }

@@ -664,7 +664,7 @@ func TestLegacyAdmin(t *testing.T) {
 		}
 		for _, path := range []string{"/api/webhooks/github", "/api/webhook/release"} {
 			rec := ts.do(http.MethodPost, path, nil, `{}`)
-			if rec.Code != http.StatusNotImplemented || errorCode(t, rec) != "not_implemented" {
+			if rec.Code != http.StatusServiceUnavailable || errorCode(t, rec) != "webhook_unconfigured" {
 				t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
 			}
 		}

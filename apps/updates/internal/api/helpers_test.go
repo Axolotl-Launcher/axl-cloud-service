@@ -9,13 +9,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/assetsclient"
 	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/domain"
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/publisher"
 	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/store"
 	"github.com/Axolotl-Launcher/axl-cloud-service/packages/go/servicekit"
 )
@@ -30,6 +33,8 @@ type testServer struct {
 	sk      *servicekit.Server
 	http    http.Handler
 	handler *Handler
+	worker  *publisher.Worker
+	assets  *assetsclient.Client
 }
 
 func newTestServerWithOptions(t *testing.T, opts Options, adminToken string) *testServer {
@@ -59,8 +64,23 @@ func newTestServerWithOptions(t *testing.T, opts Options, adminToken string) *te
 	if opts.Now == nil {
 		opts.Now = func() time.Time { return fixedNow }
 	}
+	assets := opts.AssetsClient
+	if assets == nil {
+		assets = assetsclient.New(opts.AssetsInternalURL, opts.InternalServiceToken, nil)
+	}
+	opts.AssetsClient = assets
+	worker := opts.Worker
+	if worker == nil && opts.AssetsInternalURL != "" {
+		worker = publisher.New(st, publisher.Config{
+			Assets:       assets,
+			Now:          func() time.Time { return fixedNow },
+			PollInterval: time.Hour,
+			Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
+		opts.Worker = worker
+	}
 	h := Register(sk.Echo, st, opts)
-	return &testServer{t: t, store: st, sk: sk, http: sk.Handler(), handler: h}
+	return &testServer{t: t, store: st, sk: sk, http: sk.Handler(), handler: h, worker: worker, assets: assets}
 }
 
 func newTestServer(t *testing.T) *testServer {

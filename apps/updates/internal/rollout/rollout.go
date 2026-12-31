@@ -136,10 +136,13 @@ func artifactMatchesTarget(a domain.Artifact, platform, arch string) bool {
 	if !a.Ready {
 		return false
 	}
-	if a.Architecture != "" && a.Architecture != arch && a.Architecture != domain.ArchUniversal {
+	if arch != "" && a.Architecture != "" && a.Architecture != arch && a.Architecture != domain.ArchUniversal {
 		return false
 	}
 	if a.Platform == platform || a.Platform == platform+"-"+arch {
+		return true
+	}
+	if arch == "" && strings.HasPrefix(a.Platform, platform+"-") {
 		return true
 	}
 	for _, tp := range a.TargetPlatforms {

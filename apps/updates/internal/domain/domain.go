@@ -55,6 +55,18 @@ const (
 	InstallMethodSystem   = "system_managed"
 )
 
+// Release task states and plugin names.
+const (
+	TaskPending   = "pending"
+	TaskRunning   = "running"
+	TaskSucceeded = "succeeded"
+	TaskFailed    = "failed"
+
+	PluginAssetsStage    = "assets.stage"
+	PluginArtifactVerify = "artifact.verify"
+	PluginAssetsPrune    = "assets.prune"
+)
+
 // Channel describes a release channel.
 type Channel struct {
 	Key              string
@@ -87,6 +99,7 @@ type Artifact struct {
 	InstructionsURL   *string
 	UpgradeHint       *string
 	Ready             bool
+	SourceURL         string
 }
 
 // HasRole reports whether the artifact carries the given role.
@@ -161,6 +174,32 @@ type AuditLog struct {
 	Before    json.RawMessage `json:"-"`
 	After     json.RawMessage `json:"-"`
 	CreatedAt time.Time       `json:"created_at"`
+}
+
+// ReleaseTask is one plugin step in the release publishing pipeline.
+type ReleaseTask struct {
+	ID         string
+	Version    string
+	Plugin     string
+	Position   int
+	Required   bool
+	State      string
+	Attempts   int
+	LastError  string
+	Log        string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	FinishedAt *time.Time
+}
+
+// StageArtifactUpdate describes the outcome of staging one artifact.
+type StageArtifactUpdate struct {
+	Filename     string
+	SizeBytes    int64
+	SHA256       string
+	RelativePath string
+	ContentType  string
+	Stored       bool
 }
 
 // RevocationData is the mutation payload for revoking a version.

@@ -7,24 +7,45 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/assetsclient"
 	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/domain"
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/publisher"
 	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/store"
 	"github.com/labstack/echo/v5"
 
 	"github.com/Axolotl-Launcher/axl-cloud-service/packages/go/servicekit"
 )
 
-// DefaultPublicDistBaseURL is the default download base URL.
-const DefaultPublicDistBaseURL = "https://dist.axlmc.org/dist"
+// DefaultPublicDistBaseURL is the default download origin. Artifact URLs are
+// built as <base>/dist/<version>/<filename>; a base that already ends in
+// "/dist" is used as-is to avoid a duplicated segment.
+const DefaultPublicDistBaseURL = "https://dist.axlmc.org"
+
+// DefaultGitHubRepo is the default repository used for GitHub download URLs.
+const DefaultGitHubRepo = "Axolotl-Launcher/Axolotl"
+
+// DefaultBetaTagPattern is the default prerelease tag pattern for beta.
+const DefaultBetaTagPattern = `(?i)(^|[.-])beta([.-]|$)`
+
+// DefaultCanaryTagPattern is the default prerelease tag pattern for canary.
+const DefaultCanaryTagPattern = `(?i)(^|[.-])(canary|alpha|rc)([.-]|$)`
+
+// DefaultWebhookMaxAge is the accepted clock skew for legacy webhook
+// timestamps.
+const DefaultWebhookMaxAge = 5 * time.Minute
 
 // DefaultLatestCacheSeconds is the default legacy /latest CDN cache TTL.
 const DefaultLatestCacheSeconds = 30
@@ -38,13 +59,53 @@ type Options struct {
 	LatestCacheSeconds      int
 	LatestCDNHeaderCacheKey bool
 	Now                     func() time.Time
+
+	InternalServiceToken string
+	AssetsClient         *assetsclient.Client
+	AssetsInternalURL    string
+	Worker               *publisher.Worker
+
+	WebhookSecret       string
+	LegacyWebhookSecret string
+	WebhookMaxAge       time.Duration
+	WebhookRepo         string
+	GitHubRepo          string
+	GitHubToken         string
+	BetaTagPattern      string
+	CanaryTagPattern    string
+	ApprovedPrereleases []string
+	HTTPClient          *http.Client
+}
+
+// Validate checks option values that cannot be compiled during Register.
+func (o Options) Validate() error {
+	beta := o.BetaTagPattern
+	if beta == "" {
+		beta = DefaultBetaTagPattern
+	}
+	canary := o.CanaryTagPattern
+	if canary == "" {
+		canary = DefaultCanaryTagPattern
+	}
+	if _, err := regexp.Compile(beta); err != nil {
+		return fmt.Errorf("UPDATES_BETA_TAG_REGEX: %w", err)
+	}
+	if _, err := regexp.Compile(canary); err != nil {
+		return fmt.Errorf("UPDATES_CANARY_TAG_REGEX: %w", err)
+	}
+	return nil
 }
 
 // Handler wires the store into Echo routes.
 type Handler struct {
-	store store.Store
-	opts  Options
-	locks *mutationLocks
+	store       store.Store
+	opts        Options
+	locks       *mutationLocks
+	assets      *assetsclient.Client
+	worker      *publisher.Worker
+	ingest      ingestionConfig
+	httpClient  *http.Client
+	gitHubToken string
 }
 
 type mutationLocks struct {
@@ -85,7 +146,47 @@ func Register(e *echo.Echo, st store.Store, opts Options) *Handler {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	h := &Handler{store: st, opts: opts, locks: newMutationLocks()}
+	if opts.WebhookMaxAge <= 0 {
+		opts.WebhookMaxAge = DefaultWebhookMaxAge
+	}
+	if strings.TrimSpace(opts.GitHubRepo) == "" {
+		opts.GitHubRepo = DefaultGitHubRepo
+	}
+	opts.GitHubRepo = strings.Trim(strings.TrimSpace(opts.GitHubRepo), "/")
+	if strings.TrimSpace(opts.WebhookRepo) == "" {
+		opts.WebhookRepo = DefaultGitHubRepo
+	}
+	opts.WebhookRepo = strings.Trim(strings.TrimSpace(opts.WebhookRepo), "/")
+	if opts.WebhookSecret != "" && opts.LegacyWebhookSecret == "" {
+		opts.LegacyWebhookSecret = opts.WebhookSecret
+	}
+	if opts.WebhookSecret == "" && opts.LegacyWebhookSecret != "" {
+		opts.WebhookSecret = opts.LegacyWebhookSecret
+	}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	assets := opts.AssetsClient
+	if assets == nil {
+		assets = assetsclient.New(opts.AssetsInternalURL, opts.InternalServiceToken, httpClient)
+	}
+	ingest := newIngestionConfig(opts.BetaTagPattern, opts.CanaryTagPattern)
+	for _, approved := range opts.ApprovedPrereleases {
+		if s := strings.TrimSpace(approved); s != "" {
+			ingest.approved[s] = true
+		}
+	}
+	h := &Handler{
+		store:       st,
+		opts:        opts,
+		locks:       newMutationLocks(),
+		assets:      assets,
+		worker:      opts.Worker,
+		ingest:      ingest,
+		httpClient:  httpClient,
+		gitHubToken: strings.TrimSpace(opts.GitHubToken),
+	}
 
 	// Legacy public routes (GET + HEAD).
 	e.GET("/api/health", h.health)
@@ -113,9 +214,16 @@ func Register(e *echo.Echo, st store.Store, opts Options) *Handler {
 	e.Any("/api/admin/stats", h.statsStub, h.legacyAdminAuth)
 	e.Any("/api/admin/stats/*", h.statsStub, h.legacyAdminAuth)
 
-	// Webhooks are stubbed until the publisher pipeline lands (M4).
-	e.POST("/api/webhook/release", h.webhookStub)
-	e.POST("/api/webhooks/github", h.webhookStub)
+	// Release webhooks.
+	e.POST("/api/webhook/release", h.legacyWebhook)
+	e.POST("/api/webhooks/github", h.githubWebhook)
+
+	// Internal service endpoints (protected by INTERNAL_SERVICE_TOKEN; the
+	// gateway blocks /internal/* publicly).
+	serviceAuth := servicekit.ServiceAuth(h.opts.InternalServiceToken)
+	e.POST("/internal/resolve", h.internalResolve, serviceAuth)
+	e.GET("/internal/artifacts", h.internalArtifacts, serviceAuth)
+	e.GET("/internal/artifacts/:id", h.internalArtifact, serviceAuth)
 
 	// v1 public client routes.
 	e.GET("/v1/updates/check", h.v1Check)
@@ -131,6 +239,9 @@ func Register(e *echo.Echo, st store.Store, opts Options) *Handler {
 	e.POST("/v1/admin/versions/:version/revoke", h.v1AdminRevokeVersion, adminAuth)
 	e.GET("/v1/admin/versions/:version/plans", h.v1AdminListPlans, adminAuth)
 	e.PUT("/v1/admin/versions/:version/plans/:channel/:platform/:package_kind", h.v1AdminPutPlan, adminAuth)
+	e.GET("/v1/admin/versions/:version/tasks", h.v1AdminListTasks, adminAuth)
+	e.GET("/v1/admin/versions/:version/readiness", h.v1AdminReadiness, adminAuth)
+	e.POST("/v1/admin/tasks/:id/retry", h.v1AdminRetryTask, adminAuth)
 	e.PUT("/v1/admin/min-supported/:channel/:target", h.v1AdminPutMinSupported, adminAuth)
 	e.PUT("/v1/admin/min-supported/:channel/:platform/:package_kind", h.v1AdminPutMinSupported3, adminAuth)
 	e.GET("/v1/admin/min-supported", h.v1AdminListMinSupported, adminAuth)
@@ -296,8 +407,47 @@ func (h *Handler) statsStub(c *echo.Context) error {
 	return errAPI(http.StatusNotImplemented, "not_implemented", "The stats API is not implemented in this milestone.")
 }
 
-func (h *Handler) webhookStub(c *echo.Context) error {
-	return errAPI(http.StatusNotImplemented, "not_implemented", "The release webhook pipeline is not implemented in this milestone.")
+// artifactURLFromBase builds <base>/dist/<version>/<filename> while accepting
+// a base that already ends in "/dist" (backwards compatible configuration).
+func artifactURLFromBase(base, version, filename string) string {
+	root := strings.TrimRight(strings.TrimSpace(base), "/")
+	if root == "" {
+		root = DefaultPublicDistBaseURL
+	}
+	if strings.HasSuffix(root, "/dist") {
+		return root + "/" + version + "/" + filename
+	}
+	return root + "/dist/" + version + "/" + filename
+}
+
+func (h *Handler) artifactURL(version, filename string) string {
+	return artifactURLFromBase(h.opts.PublicDistBaseURL, version, filename)
+}
+
+// ProcessTasks runs one deterministic publisher task pass. It uses the
+// configured worker when present and otherwise builds a transient worker with
+// the handler's store and assets client.
+func (h *Handler) ProcessTasks(ctx context.Context) error {
+	if h.worker != nil {
+		return h.worker.ProcessTasks(ctx)
+	}
+	w := publisher.New(h.store, publisher.Config{
+		Assets: h.assets,
+		Now:    h.opts.Now,
+		Logger: slog.Default(),
+	})
+	return w.ProcessTasks(ctx)
+}
+
+// notifyAssets performs a best-effort assets service notification. Failures
+// are logged and never fail the local admin operation.
+func (h *Handler) notifyAssets(ctx context.Context, action, version string, fn func(context.Context, string) error) {
+	if h.assets == nil || !h.assets.Configured() {
+		return
+	}
+	if err := fn(ctx, version); err != nil {
+		slog.Warn("assets notification failed", "action", action, "version", version, "error", err)
+	}
 }
 
 // --- shared sort helpers ---

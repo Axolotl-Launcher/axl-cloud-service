@@ -14,15 +14,26 @@ import (
 	"time"
 
 	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/api"
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/assetsclient"
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/publisher"
 	"github.com/Axolotl-Launcher/axl-cloud-service/apps/updates/internal/store"
 	"github.com/Axolotl-Launcher/axl-cloud-service/packages/go/servicekit"
 )
+
+const defaultAssetsInternalURL = "http://127.0.0.1:8083"
 
 func main() {
 	if err := run(); err != nil {
 		slog.Error("updates service failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+func envDefault(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return strings.TrimSpace(v)
+	}
+	return def
 }
 
 func run() error {
@@ -44,7 +55,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	rootCtx := context.Background()
 
 	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	var st store.Store
@@ -52,10 +63,10 @@ func run() error {
 		slog.Warn("DATABASE_URL is empty; using the in-memory store (data is not persisted)")
 		st = store.NewMemoryStore()
 	} else {
-		if err := store.Migrate(ctx, dsn); err != nil {
+		if err := store.Migrate(rootCtx, dsn); err != nil {
 			return fmt.Errorf("migrate database: %w", err)
 		}
-		pg, err := store.NewPostgresStore(ctx, dsn)
+		pg, err := store.NewPostgresStore(rootCtx, dsn)
 		if err != nil {
 			return err
 		}
@@ -79,6 +90,67 @@ func run() error {
 		}
 		cdnHeaderCacheKey = v
 	}
+	pollInterval := publisher.DefaultPollInterval
+	if raw := strings.TrimSpace(os.Getenv("UPDATES_TASK_POLL_INTERVAL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("UPDATES_TASK_POLL_INTERVAL must be a positive Go duration (for example 2s)")
+		}
+		pollInterval = d
+	}
+	webhookMaxAge := api.DefaultWebhookMaxAge
+	if raw := strings.TrimSpace(os.Getenv("WEBHOOK_MAX_AGE_SECONDS")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("WEBHOOK_MAX_AGE_SECONDS must be a positive integer")
+		}
+		webhookMaxAge = time.Duration(n) * time.Second
+	}
+
+	assetsURL, hasAssetsURL := os.LookupEnv("ASSETS_INTERNAL_URL")
+	if !hasAssetsURL {
+		assetsURL = defaultAssetsInternalURL
+	}
+	assetsURL = strings.TrimSpace(assetsURL)
+
+	legacyWebhookSecret := strings.TrimSpace(os.Getenv("WEBHOOK_SECRET"))
+	if legacyWebhookSecret == "" {
+		legacyWebhookSecret = cfg.WebhookSecret
+	}
+	var approved []string
+	if raw := strings.TrimSpace(os.Getenv("UPDATES_APPROVED_PRERELEASE")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				approved = append(approved, s)
+			}
+		}
+	}
+	publicDistBase := strings.TrimSpace(os.Getenv("PUBLIC_DIST_BASE_URL"))
+	if publicDistBase == "" {
+		publicDistBase = api.DefaultPublicDistBaseURL
+	}
+	opts := api.Options{
+		AdminToken:              cfg.AdminToken,
+		HelpURL:                 strings.TrimSpace(os.Getenv("UPDATES_HELP_URL")),
+		PublicDistBaseURL:       publicDistBase,
+		MirrorsPublicBaseURL:    strings.TrimSpace(os.Getenv("MIRRORS_PUBLIC_BASE_URL")),
+		LatestCacheSeconds:      latestCacheSeconds,
+		LatestCDNHeaderCacheKey: cdnHeaderCacheKey,
+		InternalServiceToken:    cfg.ServiceToken,
+		AssetsInternalURL:       assetsURL,
+		WebhookSecret:           cfg.WebhookSecret,
+		LegacyWebhookSecret:     legacyWebhookSecret,
+		WebhookMaxAge:           webhookMaxAge,
+		WebhookRepo:             envDefault("UPDATES_WEBHOOK_REPO", api.DefaultGitHubRepo),
+		GitHubRepo:              envDefault("GITHUB_REPO", api.DefaultGitHubRepo),
+		GitHubToken:             strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
+		BetaTagPattern:          envDefault("UPDATES_BETA_TAG_REGEX", api.DefaultBetaTagPattern),
+		CanaryTagPattern:        envDefault("UPDATES_CANARY_TAG_REGEX", api.DefaultCanaryTagPattern),
+		ApprovedPrereleases:     approved,
+	}
+	if err := opts.Validate(); err != nil {
+		return err
+	}
 
 	server, err := servicekit.New(cfg,
 		servicekit.WithReadinessCheck("store", func(ctx context.Context) error {
@@ -88,15 +160,25 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	api.Register(server.Echo, st, api.Options{
-		AdminToken:              cfg.AdminToken,
-		HelpURL:                 strings.TrimSpace(os.Getenv("UPDATES_HELP_URL")),
-		PublicDistBaseURL:       strings.TrimSpace(os.Getenv("PUBLIC_DIST_BASE_URL")),
-		MirrorsPublicBaseURL:    strings.TrimSpace(os.Getenv("MIRRORS_PUBLIC_BASE_URL")),
-		LatestCacheSeconds:      latestCacheSeconds,
-		LatestCDNHeaderCacheKey: cdnHeaderCacheKey,
+	assets := assetsclient.New(assetsURL, cfg.ServiceToken, nil)
+	worker := publisher.New(st, publisher.Config{
+		PollInterval: pollInterval,
+		Assets:       assets,
+		Now:          time.Now,
+		Logger:       server.Logger(),
 	})
-	return server.Run(ctx)
+	opts.AssetsClient = assets
+	opts.Worker = worker
+
+	api.Register(server.Echo, st, opts)
+
+	workerCtx, cancelWorker := context.WithCancel(rootCtx)
+	defer cancelWorker()
+	go worker.Run(workerCtx)
+
+	err = server.Run(rootCtx)
+	cancelWorker()
+	return err
 }
 
 func loadServiceConfig() (servicekit.Config, error) {
