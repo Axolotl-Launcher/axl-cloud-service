@@ -38,7 +38,7 @@ describe("request IDs", () => {
 
   test("ignores unsafe incoming X-Request-ID values", async () => {
     const app = makeApp();
-    const unsafeValues = ["bad id", "x".repeat(129), "id-\\u00e9"];
+    const unsafeValues = ["bad id", "x".repeat(129), "id-\u00e9"];
     for (const value of unsafeValues) {
       const response = await send(app, "/echo", { headers: { "X-Request-ID": value } });
       const id = response.headers.get("x-request-id") ?? "";
@@ -55,7 +55,7 @@ describe("request IDs", () => {
     expect(isValidRequestId("a\tb")).toBe(false);
     expect(isValidRequestId("a\nb")).toBe(false);
     expect(isValidRequestId("a\u0000b")).toBe(false);
-    expect(isValidRequestId("id-\\u00e9")).toBe(false);
+    expect(isValidRequestId("id-\u00e9")).toBe(false);
     expect(isValidRequestId("a".repeat(128))).toBe(true);
     expect(isValidRequestId("a".repeat(129))).toBe(false);
   });

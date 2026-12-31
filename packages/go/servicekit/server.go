@@ -56,6 +56,7 @@ type serverOptions struct {
 	corsConfig         *CORSConfig
 	accessLog          bool
 	metrics            bool
+	timeoutMiddleware  bool
 	shutdownTimeout    time.Duration
 	now                func() time.Time
 
@@ -71,14 +72,15 @@ type listenerPair struct {
 
 func defaultServerOptions() serverOptions {
 	return serverOptions{
-		logWriter:        os.Stdout,
-		readinessTimeout: DefaultReadinessTimeout,
-		healthRoutes:     true,
-		securityHeaders:  true,
-		accessLog:        true,
-		metrics:          true,
-		shutdownTimeout:  DefaultShutdownTimeout,
-		now:              time.Now,
+		logWriter:         os.Stdout,
+		readinessTimeout:  DefaultReadinessTimeout,
+		healthRoutes:      true,
+		securityHeaders:   true,
+		accessLog:         true,
+		metrics:           true,
+		timeoutMiddleware: true,
+		shutdownTimeout:   DefaultShutdownTimeout,
+		now:               time.Now,
 	}
 }
 
@@ -246,6 +248,17 @@ func WithAccessLog(enabled bool) Option {
 func WithMetrics(enabled bool) Option {
 	return func(o *serverOptions) error {
 		o.metrics = enabled
+		return nil
+	}
+}
+
+// WithTimeoutMiddleware enables or disables the global request timeout
+// middleware (enabled by default). Disable it when the service applies
+// per-route timeouts itself, for example a gateway that streams long-lived
+// asset downloads while keeping short timeouts on metadata routes.
+func WithTimeoutMiddleware(enabled bool) Option {
+	return func(o *serverOptions) error {
+		o.timeoutMiddleware = enabled
 		return nil
 	}
 }
@@ -441,10 +454,10 @@ func (s *Server) configureEcho(e *echo.Echo, public bool) {
 		if s.opts.cloudflareOnly {
 			chain = append(chain, cloudflareOnlyMiddleware(s.cloudflareCIDRs))
 		}
-		chain = append(chain,
-			TimeoutMiddleware(s.cfg.RequestTimeout),
-			middleware.BodyLimit(s.cfg.MaxBodyBytes),
-		)
+		if s.opts.timeoutMiddleware {
+			chain = append(chain, TimeoutMiddleware(s.cfg.RequestTimeout))
+		}
+		chain = append(chain, middleware.BodyLimit(s.cfg.MaxBodyBytes))
 	}
 	e.Use(chain...)
 

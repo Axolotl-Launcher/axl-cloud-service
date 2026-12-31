@@ -1,0 +1,602 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package app wires the gateway route classifier, per-class gates and rate
+// limiters, and the reverse proxies to the owning services. It contains no
+// business logic and performs no response caching.
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/labstack/echo/v5"
+
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/gateway/internal/routes"
+	"github.com/Axolotl-Launcher/axl-cloud-service/packages/go/servicekit"
+	"github.com/Axolotl-Launcher/axl-cloud-service/packages/go/servicekit/ratelimit"
+)
+
+const (
+	ctxKeyRouteResult = "gateway.route_result"
+
+	headerInstallID = "X-Axl-Install-Id"
+
+	defaultPreflightAllowHeaders = "X-Axl-*, Accept-Language, Content-Type, Authorization, If-None-Match"
+	preflightMaxAge              = "86400"
+	preflightAllowMethods        = "GET, HEAD, OPTIONS"
+
+	maxInstallIDKeyLen = 256
+)
+
+// options holds overrides applied on top of a Config.
+type options struct {
+	logger     *slog.Logger
+	rateLimits *RateLimits
+	proxy      *ProxyConfig
+	clock      func() time.Time
+}
+
+// Option customizes App construction.
+type Option func(*options) error
+
+// WithLogger sets the logger used for upstream proxy error diagnostics.
+func WithLogger(logger *slog.Logger) Option {
+	return func(o *options) error {
+		if logger == nil {
+			return errors.New("logger must not be nil")
+		}
+		o.logger = logger
+		return nil
+	}
+}
+
+// WithRateLimits overrides the configured rate limits.
+func WithRateLimits(limits RateLimits) Option {
+	return func(o *options) error {
+		o.rateLimits = &limits
+		return nil
+	}
+}
+
+// WithProxyConfig overrides the upstream transport configuration.
+func WithProxyConfig(proxy ProxyConfig) Option {
+	return func(o *options) error {
+		o.proxy = &proxy
+		return nil
+	}
+}
+
+// WithRateLimitClock injects the clock used by the token-bucket limiters. It
+// is primarily intended for deterministic tests.
+func WithRateLimitClock(now func() time.Time) Option {
+	return func(o *options) error {
+		if now == nil {
+			return errors.New("rate limit clock must not be nil")
+		}
+		o.clock = now
+		return nil
+	}
+}
+
+type proxyEntry struct {
+	target *url.URL
+	proxy  *httputil.ReverseProxy
+}
+
+// App is the gateway request handler.
+type App struct {
+	cfg               Config
+	logger            *slog.Logger
+	proxies           map[routes.Upstream]*proxyEntry
+	generalTransport  *http.Transport
+	assetsTransport   *http.Transport
+	rateLimitDisabled bool
+	rateLimited       map[string]echo.HandlerFunc
+	cloudflareGuarded echo.HandlerFunc
+}
+
+// New validates cfg, applies opts and builds the per-upstream reverse proxies
+// and per-class rate limiters.
+func New(cfg Config, opts ...Option) (*App, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("gateway: invalid config: %w", err)
+	}
+
+	var o options
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(&o); err != nil {
+			return nil, fmt.Errorf("gateway: %w", err)
+		}
+	}
+	if o.rateLimits != nil {
+		if err := o.rateLimits.Validate(); err != nil {
+			return nil, fmt.Errorf("gateway: %w", err)
+		}
+		cfg.RateLimits = *o.rateLimits
+	}
+	if o.proxy != nil {
+		if err := o.proxy.Validate(); err != nil {
+			return nil, fmt.Errorf("gateway: %w", err)
+		}
+		cfg.Proxy = *o.proxy
+	}
+
+	logger := o.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	a := &App{
+		cfg:               cfg,
+		logger:            logger,
+		proxies:           make(map[routes.Upstream]*proxyEntry),
+		rateLimitDisabled: cfg.RateLimitDisabled,
+		rateLimited:       make(map[string]echo.HandlerFunc),
+	}
+
+	a.generalTransport = newUpstreamTransport(cfg.Proxy, cfg.Proxy.ResponseHeaderTimeout)
+	a.assetsTransport = newUpstreamTransport(cfg.Proxy, cfg.Proxy.AssetsResponseHeaderTimeout)
+
+	for _, entry := range cfg.Upstreams.entries() {
+		target, err := parseUpstreamURL(entry.name, entry.url)
+		if err != nil {
+			return nil, fmt.Errorf("gateway: %w", err)
+		}
+		if target == nil {
+			// Explicitly disabled upstream: never construct a proxy or dial an
+			// empty URL. Classes targeting it return 503 upstream_unconfigured.
+			continue
+		}
+		var transport http.RoundTripper = a.generalTransport
+		if entry.name == routes.UpstreamAssets {
+			transport = a.assetsTransport
+		}
+		a.proxies[entry.name] = &proxyEntry{
+			target: target,
+			proxy: &httputil.ReverseProxy{
+				Rewrite:        rewriteProxyRequest(target),
+				ModifyResponse: modifyProxyResponse,
+				ErrorHandler:   a.handleProxyError,
+				Transport:      transport,
+				ErrorLog:       slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+			},
+		}
+	}
+
+	if cfg.CloudflareOnly {
+		gate, err := servicekit.CloudflareOnly()
+		if err != nil {
+			return nil, fmt.Errorf("gateway: cloudflare gate: %w", err)
+		}
+		a.cloudflareGuarded = gate(a.rateLimitAndForward)
+	}
+
+	if !cfg.RateLimitDisabled {
+		for _, quota := range rateLimitQuotas() {
+			limit, ok := cfg.RateLimits.ForQuota(quota)
+			if !ok {
+				return nil, fmt.Errorf("gateway: missing rate limit for quota %s", quota)
+			}
+			var limiterOpts []ratelimit.Option
+			if o.clock != nil {
+				limiterOpts = append(limiterOpts, ratelimit.WithClock(o.clock))
+			}
+			limiter, err := ratelimit.New(limit.RPS, limit.Burst, limiterOpts...)
+			if err != nil {
+				return nil, fmt.Errorf("gateway: rate limiter %s: %w", quota, err)
+			}
+			keyFn := ipRateLimitKey
+			if quota == routes.QuotaUpdatesCheck {
+				keyFn = checkRateLimitKey
+			}
+			middleware := limiter.Middleware(keyFn)
+			a.rateLimited[quota] = middleware(a.afterRateLimit)
+		}
+	}
+
+	return a, nil
+}
+
+// Mount registers the gateway fallback handler on an Echo instance. The
+// wildcard route sits behind servicekit's concrete /healthz and /readyz
+// routes, which Echo's router resolves first because static nodes win over
+// wildcard nodes.
+func (a *App) Mount(e *echo.Echo) error {
+	if a == nil {
+		return errors.New("gateway: app is nil")
+	}
+	if e == nil {
+		return errors.New("gateway: echo instance is nil")
+	}
+	e.Any("/*", a.Handle)
+	return nil
+}
+
+// CloseIdleConnections closes idle connections held by the upstream
+// transports.
+func (a *App) CloseIdleConnections() {
+	if a == nil {
+		return
+	}
+	if a.generalTransport != nil {
+		a.generalTransport.CloseIdleConnections()
+	}
+	if a.assetsTransport != nil {
+		a.assetsTransport.CloseIdleConnections()
+	}
+}
+
+// RouteClassResolver derives the gateway route class from the request path and
+// method for servicekit access logs and metrics.
+func RouteClassResolver(c *echo.Context) string {
+	if c == nil {
+		return ""
+	}
+	req := c.Request()
+	if req == nil || req.URL == nil {
+		return ""
+	}
+	result := routes.Classify(req.Method, req.URL.Path)
+	if result.Outcome != routes.OutcomeMatched {
+		return ""
+	}
+	return string(result.Class)
+}
+
+// Handle classifies the request, applies the per-class request timeout and
+// gates, and proxies to the owning upstream. Streaming classes
+// (assets.download and downloads.public) never receive a request-context
+// deadline; every other path, including 404/405 handling, is bounded by
+// cfg.RequestTimeout.
+func (a *App) Handle(c *echo.Context) error {
+	req := c.Request()
+	if req == nil || req.URL == nil {
+		return servicekit.NotFound("not_found", "route not found")
+	}
+
+	result := routes.Classify(req.Method, req.URL.Path)
+	streaming := result.Outcome == routes.OutcomeMatched && isStreamingClass(result.Class)
+	if !streaming {
+		ctx, cancel := context.WithTimeout(req.Context(), a.cfg.RequestTimeout)
+		defer cancel()
+		req = req.WithContext(ctx)
+		c.SetRequest(req)
+	}
+
+	err := a.dispatch(c, req, result)
+	if !streaming && !responseCommitted(c) && errors.Is(c.Request().Context().Err(), context.DeadlineExceeded) {
+		return servicekit.GatewayTimeout("upstream_timeout", "upstream request timed out")
+	}
+	return err
+}
+
+func isStreamingClass(class routes.RouteClass) bool {
+	return class == routes.ClassAssetsDownload || class == routes.ClassDownloadsPublic
+}
+
+func responseCommitted(c *echo.Context) bool {
+	if c == nil {
+		return false
+	}
+	resp, err := echo.UnwrapResponse(c.Response())
+	return err == nil && resp != nil && resp.Committed
+}
+
+func (a *App) dispatch(c *echo.Context, req *http.Request, result routes.Result) error {
+	switch result.Outcome {
+	case routes.OutcomeNotFound:
+		return servicekit.NotFound("not_found", "route not found")
+	case routes.OutcomeMethodNotAllowed:
+		if result.Flags.Has(routes.FlagCORS) {
+			c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		if len(result.Allow) > 0 {
+			c.Response().Header().Set("Allow", strings.Join(result.Allow, ", "))
+		}
+		return servicekit.MethodNotAllowed("method_not_allowed", "method not allowed")
+	case routes.OutcomeMatched:
+	default:
+		return servicekit.NotFound("not_found", "route not found")
+	}
+
+	if result.Flags.Has(routes.FlagCORS) {
+		c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+	}
+	c.Set(ctxKeyRouteResult, result)
+
+	if result.Flags.Has(routes.FlagCloudflareOnly) && a.cloudflareGuarded != nil {
+		return a.cloudflareGuarded(c)
+	}
+	return a.rateLimitAndForward(c)
+}
+
+func (a *App) rateLimitAndForward(c *echo.Context) error {
+	result := routeResult(c)
+	if !a.rateLimitDisabled {
+		if handler, ok := a.rateLimited[result.Quota()]; ok {
+			return handler(c)
+		}
+	}
+	return a.afterRateLimit(c)
+}
+
+func (a *App) afterRateLimit(c *echo.Context) error {
+	result := routeResult(c)
+	req := c.Request()
+
+	if result.Flags.Has(routes.FlagAdminRequired) {
+		if !hasBearerAuthorization(req.Header.Get(servicekit.HeaderAuthorization)) {
+			c.Response().Header().Set("WWW-Authenticate", `Bearer realm="admin"`)
+			return servicekit.Unauthorized("unauthorized", "missing or invalid bearer token")
+		}
+	}
+
+	entry := a.proxies[result.Upstream]
+	if entry == nil || entry.proxy == nil || entry.target == nil {
+		return servicekit.ServiceUnavailable("upstream_unconfigured", "upstream is not configured")
+	}
+
+	if result.Flags.Has(routes.FlagCORS) &&
+		req.Method == http.MethodOptions &&
+		strings.TrimSpace(req.Header.Get("Access-Control-Request-Method")) != "" {
+		return writePreflight(c, req)
+	}
+
+	return a.proxy(c, result, entry)
+}
+
+func routeResult(c *echo.Context) routes.Result {
+	if value, ok := c.Get(ctxKeyRouteResult).(routes.Result); ok {
+		return value
+	}
+	req := c.Request()
+	if req == nil || req.URL == nil {
+		return routes.Result{Outcome: routes.OutcomeNotFound}
+	}
+	return routes.Classify(req.Method, req.URL.Path)
+}
+
+func hasBearerAuthorization(header string) bool {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return false
+	}
+	scheme, token, ok := strings.Cut(header, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return false
+	}
+	return strings.TrimSpace(token) != ""
+}
+
+func writePreflight(c *echo.Context, req *http.Request) error {
+	header := c.Response().Header()
+	header.Set("Access-Control-Allow-Origin", "*")
+	header.Set("Access-Control-Allow-Methods", preflightAllowMethods)
+	header.Set("Access-Control-Allow-Headers", preflightAllowHeaders(req))
+	header.Set("Access-Control-Max-Age", preflightMaxAge)
+	return c.NoContent(http.StatusNoContent)
+}
+
+func preflightAllowHeaders(req *http.Request) string {
+	requested := strings.TrimSpace(req.Header.Get("Access-Control-Request-Headers"))
+	if isSafeHeaderList(requested) {
+		return requested
+	}
+	return defaultPreflightAllowHeaders
+}
+
+func isSafeHeaderList(value string) bool {
+	if value == "" || len(value) > 2048 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x20 || value[i] > 0x7E {
+			return false
+		}
+	}
+	return true
+}
+
+func ipRateLimitKey(c *echo.Context) string {
+	return "ip:" + resolvedIP(c)
+}
+
+func checkRateLimitKey(c *echo.Context) string {
+	if req := c.Request(); req != nil {
+		if id := strings.TrimSpace(req.Header.Get(headerInstallID)); id != "" {
+			if len(id) > maxInstallIDKeyLen {
+				sum := sha256.Sum256([]byte(id))
+				id = hex.EncodeToString(sum[:])
+			}
+			return "install:" + id
+		}
+	}
+	return "ip:" + resolvedIP(c)
+}
+
+func resolvedIP(c *echo.Context) string {
+	ip := strings.TrimSpace(servicekit.RealIP(c))
+	if ip == "" {
+		return "unknown"
+	}
+	return ip
+}
+
+type proxyRequestState struct {
+	c         *echo.Context
+	requestID string
+	class     routes.RouteClass
+	upstream  routes.Upstream
+	cors      bool
+}
+
+type proxyStateKey struct{}
+
+func (a *App) proxy(c *echo.Context, result routes.Result, entry *proxyEntry) error {
+	req := c.Request()
+	requestID := servicekit.RequestID(c)
+	if requestID == "" {
+		requestID = req.Header.Get(servicekit.HeaderRequestID)
+	}
+	state := &proxyRequestState{
+		c:         c,
+		requestID: requestID,
+		class:     result.Class,
+		upstream:  result.Upstream,
+		cors:      result.Flags.Has(routes.FlagCORS),
+	}
+	if state.cors {
+		// The proxied response gets its single CORS header from
+		// modifyProxyResponse; reverse proxies append response headers, so
+		// drop the early error-path header before handing off.
+		c.Response().Header().Del("Access-Control-Allow-Origin")
+	}
+	ctx := context.WithValue(req.Context(), proxyStateKey{}, state)
+	entry.proxy.ServeHTTP(c.Response(), req.WithContext(ctx))
+	return nil
+}
+
+func rewriteProxyRequest(target *url.URL) func(*httputil.ProxyRequest) {
+	return func(pr *httputil.ProxyRequest) {
+		pr.SetURL(target)
+		// ReverseProxy sanitizes unparsable query parameters before Rewrite;
+		// restore the inbound raw query verbatim.
+		pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+		pr.SetXForwarded()
+		if state, ok := pr.In.Context().Value(proxyStateKey{}).(*proxyRequestState); ok && state.requestID != "" {
+			pr.Out.Header.Set(servicekit.HeaderRequestID, state.requestID)
+		}
+	}
+}
+
+func modifyProxyResponse(resp *http.Response) error {
+	if resp == nil || resp.Request == nil {
+		return nil
+	}
+	state, ok := resp.Request.Context().Value(proxyStateKey{}).(*proxyRequestState)
+	if !ok || state == nil {
+		return nil
+	}
+	if state.requestID != "" {
+		resp.Header.Set(servicekit.HeaderRequestID, state.requestID)
+	}
+	if state.cors {
+		resp.Header.Set("Access-Control-Allow-Origin", "*")
+	}
+	return nil
+}
+
+func (a *App) handleProxyError(rw http.ResponseWriter, req *http.Request, err error) {
+	state, _ := req.Context().Value(proxyStateKey{}).(*proxyRequestState)
+	requestID := ""
+	if state != nil {
+		requestID = state.requestID
+	}
+	if requestID == "" && req != nil {
+		requestID = req.Header.Get(servicekit.HeaderRequestID)
+	}
+
+	failure := classifyProxyFailure(req, err)
+	attrs := []any{"request_id", requestID, "error", err.Error(), "failure", failure}
+	if state != nil {
+		attrs = append(attrs, "route_class", string(state.class), "upstream", string(state.upstream))
+	}
+	logCtx := context.Background()
+	if req != nil {
+		logCtx = req.Context()
+		if req.URL != nil {
+			attrs = append(attrs, "method", req.Method, "path", req.URL.Path)
+		} else {
+			attrs = append(attrs, "method", req.Method)
+		}
+	}
+	a.logger.ErrorContext(logCtx, "gateway: upstream proxy error", attrs...)
+
+	status := http.StatusBadGateway
+	code := "upstream_unavailable"
+	message := "upstream service unavailable"
+	if failure == "context_deadline" || failure == "transport_timeout" {
+		status = http.StatusGatewayTimeout
+		code = "upstream_timeout"
+		message = "upstream request timed out"
+	}
+	apiErr := servicekit.NewAPIError(status, code, message)
+
+	if state != nil && state.c != nil {
+		if state.cors {
+			state.c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		servicekit.WriteError(state.c, apiErr)
+		return
+	}
+
+	// Defensive fallback if a proxy error ever occurs outside the gateway
+	// handler state (for example, in an isolated test of the proxy handler).
+	rw.Header().Set(servicekit.HeaderRequestID, requestID)
+	rw.Header().Set(echo.HeaderContentType, echo.MIMEApplicationJSONCharsetUTF8)
+	rw.WriteHeader(status)
+	_ = json.NewEncoder(rw).Encode(servicekit.ErrorEnvelope{
+		Error: servicekit.ErrorDetail{
+			Code:      code,
+			Message:   message,
+			RequestID: requestID,
+		},
+	})
+}
+
+// classifyProxyFailure distinguishes a request-context deadline (gateway
+// per-class timeout), an upstream transport timeout (for example the response
+// header timeout), an explicit cancellation (client disconnect), and other
+// transport failures.
+func classifyProxyFailure(req *http.Request, err error) string {
+	var reqErr error
+	if req != nil {
+		reqErr = req.Context().Err()
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(reqErr, context.DeadlineExceeded):
+		return "context_deadline"
+	case errors.Is(err, context.Canceled) || errors.Is(reqErr, context.Canceled):
+		return "canceled"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "transport_timeout"
+	}
+	return "transport_error"
+}
+
+func isUpstreamTimeout(req *http.Request, err error) bool {
+	failure := classifyProxyFailure(req, err)
+	return failure == "context_deadline" || failure == "transport_timeout"
+}
+
+func newUpstreamTransport(cfg ProxyConfig, responseHeaderTimeout time.Duration) *http.Transport {
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: cfg.DialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          cfg.MaxIdleConns,
+		MaxIdleConnsPerHost:   cfg.MaxIdleConnsPerHost,
+		IdleConnTimeout:       cfg.IdleConnTimeout,
+		TLSHandshakeTimeout:   cfg.TLSHandshakeTimeout,
+		ExpectContinueTimeout: time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+		DisableCompression:    true,
+	}
+}

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Command gateway is the public entry point and request classifier for the
-// Axolotl cloud ecosystem. Route classification and proxying are implemented
-// in the M1 milestone; this bootstrap wires the shared service kit.
+// Axolotl cloud ecosystem. It builds the shared servicekit server, mounts the
+// gateway fallback handler and runs until interrupted.
 package main
 
 import (
@@ -11,22 +11,49 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/gateway/internal/app"
 	"github.com/Axolotl-Launcher/axl-cloud-service/packages/go/servicekit"
 )
 
 func main() {
-	cfg, err := servicekit.LoadConfigFromEnv()
+	cfg, err := app.LoadConfigFromEnv()
 	if err != nil {
-		slog.Error("invalid configuration", "error", err)
+		slog.Error("invalid gateway configuration", "error", err)
 		os.Exit(1)
 	}
-	srv, err := servicekit.New(cfg)
+
+	srv, err := servicekit.New(
+		cfg.ServiceKit,
+		servicekit.WithRouteClassResolver(app.RouteClassResolver),
+		// Request-context timeouts are applied per route class inside the
+		// gateway so long-running /dist/* and /dl/* transfers are not cut off.
+		servicekit.WithTimeoutMiddleware(false),
+	)
 	if err != nil {
 		slog.Error("failed to initialize server", "error", err)
 		os.Exit(1)
 	}
+
+	gateway, err := app.New(cfg, app.WithLogger(srv.Echo.Logger))
+	if err != nil {
+		slog.Error("failed to initialize gateway", "error", err)
+		os.Exit(1)
+	}
+	defer gateway.CloseIdleConnections()
+	if err := gateway.Mount(srv.Echo); err != nil {
+		slog.Error("failed to mount gateway handler", "error", err)
+		os.Exit(1)
+	}
+
+	srv.Echo.Logger.Info("gateway starting",
+		"http_addr", cfg.ServiceKit.HTTPAddr,
+		"internal_addr", cfg.ServiceKit.InternalAddr,
+		"request_timeout", cfg.RequestTimeout,
+		"cloudflare_only", cfg.CloudflareOnly,
+		"rate_limit_disabled", cfg.RateLimitDisabled,
+	)
 	if err := srv.Run(context.Background()); err != nil {
-		slog.Error("server stopped", "error", err)
+		srv.Echo.Logger.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
 }

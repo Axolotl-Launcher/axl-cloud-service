@@ -121,6 +121,7 @@ handler.
 | `WithCORS(bool)` / `WithCORSConfig(CORSConfig)`      | enable global CORS for public GET routes                                   |
 | `WithAccessLog(bool)`                                | enable/disable the JSON access log (default enabled)                       |
 | `WithMetrics(bool)`                                  | enable/disable metrics setup and `/metrics` (default enabled)              |
+| `WithTimeoutMiddleware(bool)`                        | enable/disable the global request timeout middleware (default enabled)     |
 | `WithShutdownTimeout(d)`                             | graceful drain budget for `Start`/`Run` (default `10s`)                    |
 
 Custom collectors can also be added later with `srv.RegisterCollector(c)`.
