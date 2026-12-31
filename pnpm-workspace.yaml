@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+packages:
+  - "apps/*"
+  - "packages/ts/*"
+  - "packages/contracts"
+  - "packages/go/*"
+
+catalogMode: prefer
+
+catalog:
+  # toolchain
+  "@types/bun": ^1.5.0
+  "@types/node": ^26.6.12
+  "oxfmt": ^0.85.0
+  "oxlint": ^1.100.0
+  "turbo": 2.11.17
+  "typescript": 6.0.3
+
+  # service kit
+  "@elysiajs/openapi": ^1.4.17
+  "elysia": ^1.4.34
+  "zod": ^4.6.7
+
+  # contracts
+  "openapi-typescript": ^7.13.0
+
+# Refuse packages published more recently than this. A compromised release is
+# usually caught and yanked within days, so a short cooldown blocks the window
+# where a fresh malicious version would install.
+minimumReleaseAge: 2880

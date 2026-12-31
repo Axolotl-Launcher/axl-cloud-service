@@ -1,0 +1,29 @@
+# Build output
+node_modules/
+dist/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Go
+bin/
+*.exe
+*.test
+*.out
+vendor/
+
+# Environment and local state
+.env
+.env.*
+!.env.example
+*.local
+*.log
+instance/
+data/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json

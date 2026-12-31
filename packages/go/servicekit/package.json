@@ -1,0 +1,11 @@
+{
+  "name": "@axl-cloud/go-servicekit",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "lint": "go vet ./...",
+    "test": "go test -race ./...",
+    "check": "go vet ./... && go test -race ./..."
+  }
+}

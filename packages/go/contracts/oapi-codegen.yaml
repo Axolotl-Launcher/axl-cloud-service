@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Shared oapi-codegen settings for packages/contracts/scripts/generate.ts.
+# Every spec is generated into the single Go package `gen`; prefixing enum
+# constants with their type name keeps constants unique across those files.
+package: gen
+generate:
+  models: true
+compatibility:
+  always-prefix-enum-values: true

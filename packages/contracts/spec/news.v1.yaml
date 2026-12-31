@@ -1,0 +1,441 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+openapi: 3.1.0
+info:
+  title: Axolotl Cloud — News API
+  version: 0.1.0
+  description: >-
+    Localized Minecraft news feed, article bodies and change feed for
+    Project-Sundial. Machine-translated items are published without a human
+    review gate and always carry machine-translation metadata and a
+    disclosure. Every response carries an `X-Request-ID` header and every error
+    uses the shared `ErrorEnvelope`.
+  license:
+    name: AGPL-3.0-or-later
+servers:
+  - url: https://api.axlmc.org
+    description: Production gateway
+tags:
+  - name: News
+    description: Public news feed, articles and change feed.
+paths:
+  /v1/news/feed:
+    get:
+      operationId: getNewsFeed
+      tags: [News]
+      summary: List news items
+      description: >-
+        Returns news items localized to the requested language, newest first,
+        with cursor pagination. Items are served through the compatibility
+        adapter in front of the upstream news source.
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          description: BCP 47 language tag of the desired localization.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 35
+            default: zh-CN
+            examples: [zh-CN]
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of news items to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 24
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque cursor returned as `next_cursor` by a previous page.
+          schema:
+            type: string
+            maxLength: 512
+      responses:
+        "200":
+          description: A page of news items.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewsFeed"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The news service or upstream source is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/news/articles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: News item identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 200
+    get:
+      operationId: getNewsArticle
+      tags: [News]
+      summary: Get a news article
+      description: Returns the full localized article body and source attribution for a news item.
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          description: BCP 47 language tag of the desired localization.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 35
+            default: zh-CN
+            examples: [zh-CN]
+      responses:
+        "200":
+          description: The localized news article.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewsArticle"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No news item exists with this identifier in the requested localization.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The news service or upstream source is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/news/changes:
+    get:
+      operationId: listNewsChanges
+      tags: [News]
+      summary: List news changes since a timestamp
+      description: >-
+        Returns revisions published, updated or withdrawn after `since`,
+        ordered by `changed_at` ascending. Use `next_since` as the `since`
+        value of the next poll.
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          description: BCP 47 language tag of the desired localization.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 35
+            default: zh-CN
+            examples: [zh-CN]
+        - name: since
+          in: query
+          required: true
+          description: Only return changes strictly after this date-time.
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of changes to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: News changes since the requested timestamp.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewsChanges"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The news service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  headers:
+    RequestId:
+      description: Correlation identifier echoed from the request or generated by the gateway.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    RetryAfterOptional:
+      description: Suggested number of seconds to wait before retrying.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+    CacheControl:
+      description: Cache directives for the response, for example `public, max-age=300`.
+      required: false
+      schema:
+        type: string
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      description: Machine-readable error detail shared by every service.
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: >-
+            Stable machine-readable error code (for example `not_found`,
+            `revision_conflict` or `invalid_client_context`).
+        message:
+          type: string
+          description: Human-readable explanation suitable for logs.
+        request_id:
+          type: string
+          description: Correlation identifier; equals the `X-Request-ID` response header.
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      description: Shared error envelope returned by every service.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    TranslationKind:
+      type: string
+      description: Origin of the localized text; `machine` marks machine translation.
+      enum: [machine]
+    MachineTranslation:
+      type: object
+      additionalProperties: false
+      description: Metadata describing how the localized text was produced.
+      required: [kind, translated_at]
+      properties:
+        kind:
+          $ref: "#/components/schemas/TranslationKind"
+        provider:
+          type: string
+          maxLength: 64
+          description: Translation provider identifier, for example `openai`.
+          examples: [openai]
+        model:
+          type: string
+          maxLength: 128
+          description: Model identifier used for the translation.
+        prompt_version:
+          type: string
+          maxLength: 64
+          description: Version of the translation prompt used for the item.
+        translated_at:
+          type: string
+          format: date-time
+          description: Time the translation was produced.
+    NewsItem:
+      type: object
+      additionalProperties: false
+      description: Summary representation of a localized news item.
+      required:
+        - id
+        - lang
+        - title
+        - summary
+        - author
+        - source_url
+        - published_at
+        - updated_at
+        - revision
+        - translation
+        - disclosure
+      properties:
+        id:
+          type: string
+          description: Stable news item identifier.
+        lang:
+          type: string
+          description: BCP 47 language tag of this localization.
+          examples: [zh-CN]
+        title:
+          type: string
+          description: Localized title.
+        summary:
+          type: string
+          description: Localized plain-text summary.
+        author:
+          type: string
+          description: Author credited by the source article.
+        source_url:
+          type: string
+          format: uri
+          description: Canonical URL of the original source article.
+        image_url:
+          type: string
+          format: uri
+          description: Optional hero image URL.
+        published_at:
+          type: string
+          format: date-time
+          description: Time the original article was published.
+        updated_at:
+          type: string
+          format: date-time
+          description: Time this localization was last updated.
+        revision:
+          type: integer
+          minimum: 1
+          description: Revision of this localized item; a new revision overwrites the previous one while history is retained.
+        translation:
+          $ref: "#/components/schemas/MachineTranslation"
+        disclosure:
+          type: string
+          description: Localized disclosure text shown to readers, stating that the content is machine translated.
+    NewsFeed:
+      type: object
+      additionalProperties: false
+      description: Cursor-paginated news feed.
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NewsItem"
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; null when there are no more results.
+    NewsSource:
+      type: object
+      additionalProperties: false
+      description: Attribution of the original source article.
+      required: [url, title, published_at]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Canonical URL of the original article.
+        title:
+          type: string
+          description: Title of the original article as published by the source.
+        published_at:
+          type: string
+          format: date-time
+          description: Time the original article was published.
+    NewsArticle:
+      description: Full localized news article including body and source attribution.
+      allOf:
+        - $ref: "#/components/schemas/NewsItem"
+        - type: object
+          required: [body_html, source, license_notice]
+          properties:
+            body_html:
+              type: string
+              description: Sanitized HTML body of the localized article.
+            source:
+              $ref: "#/components/schemas/NewsSource"
+            license_notice:
+              type: string
+              description: Localized license and attribution notice for the article content.
+    NewsChangeKind:
+      type: string
+      description: Kind of change applied to a news item.
+      enum: [published, updated, withdrawn]
+    NewsChange:
+      type: object
+      additionalProperties: false
+      description: One change event for a localized news item.
+      required: [id, lang, revision, change_kind, changed_at]
+      properties:
+        id:
+          type: string
+          description: News item identifier.
+        lang:
+          type: string
+          description: BCP 47 language tag of the changed localization.
+          examples: [zh-CN]
+        revision:
+          type: integer
+          minimum: 1
+          description: Revision created by this change.
+        change_kind:
+          $ref: "#/components/schemas/NewsChangeKind"
+        changed_at:
+          type: string
+          format: date-time
+          description: Time the change was recorded.
+    NewsChanges:
+      type: object
+      additionalProperties: false
+      description: Change feed page for polling clients.
+      required: [changes, next_since]
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NewsChange"
+        next_since:
+          type: string
+          format: date-time
+          description: Timestamp to pass as `since` on the next poll.

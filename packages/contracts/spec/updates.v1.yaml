@@ -1,0 +1,2081 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+openapi: 3.1.0
+info:
+  title: Axolotl Cloud — Updates API
+  version: 0.1.0
+  description: >-
+    Update discovery for Axolotl Launcher v1 (legacy `/latest` Tauri manifest)
+    and Project-Sundial (`/v1/updates/*`), plus the RBAC-protected release
+    catalog administration API. Every response carries an `X-Request-ID` header
+    and every error uses the shared `ErrorEnvelope`. Admin mutations use
+    optimistic concurrency through `If-Match`.
+  license:
+    name: AGPL-3.0-or-later
+servers:
+  - url: https://api.axlmc.org
+    description: Production gateway
+tags:
+  - name: Health
+    description: Process health.
+  - name: Legacy updates
+    description: Legacy Tauri updater manifest consumed by Axolotl Launcher v1.
+  - name: Updates
+    description: Update checks, rechecks and revocation notices for Project-Sundial.
+  - name: Versions admin
+    description: RBAC-protected release catalog administration.
+  - name: Webhooks
+    description: Signed GitHub webhook receiver.
+paths:
+  /api/health:
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Report process health
+      description: Lightweight liveness probe served by the updates service.
+      responses:
+        "200":
+          description: The service is healthy.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: The service is not ready to serve update requests.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /latest:
+    get:
+      operationId: getLatestManifest
+      tags: [Legacy updates]
+      summary: Return the legacy Tauri updater manifest
+      description: >-
+        Legacy `/latest` endpoint. Request headers take precedence over query
+        parameters and an empty header falls back to the matching query
+        parameter. Defaults: channel `release`, no platform filter, no current
+        version filter. `release` selects the highest published stable version;
+        `beta` selects the highest published stable or beta prerelease. When a
+        current version is supplied only newer versions are considered; revoked
+        versions never participate. Only updater artifacts with a non-empty
+        signature and valid metadata are exposed. Responds `204` when no
+        suitable update exists and `304` when `If-None-Match` matches the
+        current ETag.
+      parameters:
+        - name: X-Axolotl-Channel
+          in: header
+          required: false
+          description: Legacy release channel; takes precedence over the `channel` query parameter.
+          schema:
+            type: string
+            enum: [release, beta]
+        - name: X-Axolotl-Platform
+          in: header
+          required: false
+          description: >-
+            Legacy platform identifier: `windows-x86_64`, `windows-aarch64`,
+            `linux-x86_64`, `linux-aarch64`, `darwin-x86_64` or
+            `darwin-aarch64`. Takes precedence over the `platform` query
+            parameter.
+          schema:
+            type: string
+            maxLength: 64
+            examples: [windows-x86_64]
+        - name: X-Axolotl-Version
+          in: header
+          required: false
+          description: Current launcher version; takes precedence over `current_version`.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.9.4"]
+        - name: channel
+          in: query
+          required: false
+          description: Legacy release channel when the header is absent or empty.
+          schema:
+            type: string
+            enum: [release, beta]
+        - name: platform
+          in: query
+          required: false
+          description: Legacy platform identifier when the header is absent or empty.
+          schema:
+            type: string
+            maxLength: 64
+            examples: [windows-x86_64]
+        - name: current_version
+          in: query
+          required: false
+          description: Current launcher version when the header is absent or empty.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.9.4"]
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Previously received ETag; a matching value yields `304 Not Modified`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The newest suitable Tauri updater manifest.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Vary:
+              $ref: "#/components/headers/Vary"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TauriManifest"
+        "204":
+          description: No suitable update exists for the requested channel and platform.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+        "304":
+          description: Not modified; the supplied `If-None-Match` value matches the current ETag.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Vary:
+              $ref: "#/components/headers/Vary"
+        "400":
+          description: The channel, platform or version parameter is invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/updates/check:
+    get:
+      operationId: checkForUpdate
+      tags: [Updates]
+      summary: Check for an update for a client context
+      description: >-
+        Returns the recommended update, rollout/rollback repair instructions and
+        active revocation notices for the client context supplied through the
+        `X-Axl-*` request headers. Missing or invalid context fields yield a
+        `400` `ClientContextError` listing the offending fields.
+      parameters:
+        - $ref: "#/components/parameters/XAxlSourceParam"
+        - $ref: "#/components/parameters/XAxlVersionParam"
+        - $ref: "#/components/parameters/XAxlChannelParam"
+        - $ref: "#/components/parameters/XAxlPlatformParam"
+        - $ref: "#/components/parameters/XAxlArchParam"
+        - $ref: "#/components/parameters/XAxlPackageKindParam"
+        - $ref: "#/components/parameters/XAxlInstallIdParam"
+        - $ref: "#/components/parameters/XAxlPriorityParam"
+        - $ref: "#/components/parameters/AcceptLanguageParam"
+      responses:
+        "200":
+          description: The update decision for the client context.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Vary:
+              $ref: "#/components/headers/Vary"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateCheckResponse"
+        "400":
+          description: Required client context headers are missing or invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientContextError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/updates/recheck:
+    post:
+      operationId: recheckUpdate
+      tags: [Updates]
+      summary: Recheck a staged update before installation
+      description: >-
+        Verifies immediately before installation that the staged target version
+        and artifact are still installable. It returns `installable: false` with
+        a reason when the release was revoked, the recommendation changed, the
+        artifact is no longer available, or the artifact cannot be verified.
+      parameters:
+        - $ref: "#/components/parameters/XAxlSourceParam"
+        - $ref: "#/components/parameters/XAxlVersionParam"
+        - $ref: "#/components/parameters/XAxlChannelParam"
+        - $ref: "#/components/parameters/XAxlPlatformParam"
+        - $ref: "#/components/parameters/XAxlArchParam"
+        - $ref: "#/components/parameters/XAxlPackageKindParam"
+        - $ref: "#/components/parameters/XAxlInstallIdParam"
+        - $ref: "#/components/parameters/XAxlPriorityParam"
+        - $ref: "#/components/parameters/AcceptLanguageParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecheckRequest"
+      responses:
+        "200":
+          description: The installability decision for the staged update.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecheckResponse"
+        "400":
+          description: Client context headers or the request body are missing or invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientContextError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/updates/notices:
+    get:
+      operationId: listUpdateNotices
+      tags: [Updates]
+      summary: List active revocation notices for a client
+      description: >-
+        Returns revocation notices for the supplied version and channel so an
+        installed launcher can warn users even when no newer version is
+        recommended.
+      parameters:
+        - $ref: "#/components/parameters/XAxlVersionParam"
+        - $ref: "#/components/parameters/XAxlChannelParam"
+      responses:
+        "200":
+          description: Active revocation notices relevant to the client.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevocationNoticeList"
+        "400":
+          description: Required client context headers are missing or invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientContextError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/versions:
+    get:
+      operationId: adminListVersions
+      tags: [Versions admin]
+      summary: List versions for administration
+      description: >-
+        Lists release catalog versions in every status with cursor pagination.
+        Requires an admin bearer token with a versions read or authoring role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: version
+          in: query
+          required: false
+          description: Filter by exact version string.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.9.4"]
+        - name: channel
+          in: query
+          required: false
+          description: Filter by channel membership.
+          schema:
+            $ref: "#/components/schemas/UpdateChannel"
+        - name: platform
+          in: query
+          required: false
+          description: Filter to versions that contain at least one artifact for this platform.
+          schema:
+            $ref: "#/components/schemas/UpdatePlatform"
+        - name: status
+          in: query
+          required: false
+          description: Filter by lifecycle status.
+          schema:
+            $ref: "#/components/schemas/VersionStatus"
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of versions to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque cursor returned as `next_cursor` by a previous page.
+          schema:
+            type: string
+            maxLength: 512
+      responses:
+        "200":
+          description: A page of version summaries ordered by SemVer descending.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionPage"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: adminCreateVersion
+      tags: [Versions admin]
+      summary: Create a draft version
+      description: >-
+        Creates a new release catalog version in `draft` status with revision
+        1. Requires an admin bearer token with a versions authoring role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VersionWrite"
+      responses:
+        "201":
+          description: The draft version was created.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionSummary"
+        "400":
+          description: The version document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: A version with this version string already exists.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/versions/{version}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string, for example `1.9.4` or `1.10.0-beta.1`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    get:
+      operationId: adminGetVersion
+      tags: [Versions admin]
+      summary: Get a version for administration
+      description: Returns the version summary including artifacts and the current revision.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: The version summary.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionSummary"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: adminUpdateVersion
+      tags: [Versions admin]
+      summary: Update a version
+      description: >-
+        Updates the supplied fields of a version and increments its revision.
+        The version string itself is immutable. Requires `If-Match` to match the
+        current revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatchParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VersionUpdate"
+      responses:
+        "200":
+          description: The updated version summary.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionSummary"
+        "400":
+          description: The version update fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/versions/{version}/plans:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string, for example `1.9.4`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    get:
+      operationId: adminListVersionPlans
+      tags: [Versions admin]
+      summary: List rollout plans for a version
+      description: Lists the rollout plan of every channel/platform/package-kind tuple configured for the version.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Rollout plans configured for the version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionPlanList"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/versions/{version}/plans/{channel}/{platform}/{package_kind}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string, for example `1.9.4`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: channel
+        in: path
+        required: true
+        description: Release channel of the rollout plan.
+        schema:
+          $ref: "#/components/schemas/UpdateChannel"
+      - name: platform
+        in: path
+        required: true
+        description: Operating system of the rollout plan.
+        schema:
+          $ref: "#/components/schemas/UpdatePlatform"
+      - name: package_kind
+        in: path
+        required: true
+        description: Package kind of the rollout plan, for example `installer`, `portable` or `system_managed`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 32
+    put:
+      operationId: adminPutVersionPlan
+      tags: [Versions admin]
+      summary: Create or replace a rollout plan
+      description: >-
+        Creates or replaces the rollout plan for one version/channel/platform/
+        package-kind tuple. `priority_rate_bp` must be greater than or equal to
+        `normal_rate_bp` (both are basis points between 0 and 10000). Rollout is
+        monotonic: bucket assignment is stable per `install_id`, so raising a
+        rate only adds clients and never removes clients that were already
+        selected. Requires `If-Match` to match the current version revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatchParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChannelPlanWrite"
+      responses:
+        "200":
+          description: The stored rollout plan.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelPlan"
+        "400":
+          description: The rollout rates are out of range or violate `priority_rate_bp >= normal_rate_bp`.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current version revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/versions/{version}/revoke:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string, for example `1.9.4`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    post:
+      operationId: adminRevokeVersion
+      tags: [Versions admin]
+      summary: Revoke a version
+      description: >-
+        Marks the version as `revoked` and stops recommending it. Revocation is
+        terminal for the version string. Requires `If-Match` to match the
+        current revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatchParam"
+      responses:
+        "200":
+          description: The revoked version summary.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionSummary"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            The `If-Match` revision does not match the current revision, or the
+            version is already revoked (error code `already_revoked`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/min-supported/{channel}/{target}:
+    parameters:
+      - name: channel
+        in: path
+        required: true
+        description: Release channel of the minimum-supported rule.
+        schema:
+          $ref: "#/components/schemas/UpdateChannel"
+      - name: target
+        in: path
+        required: true
+        description: Platform target identifier, for example `windows-x86_64` or `darwin-aarch64`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: [windows-x86_64]
+    put:
+      operationId: adminPutMinSupported
+      tags: [Versions admin]
+      summary: Set the minimum supported version for a channel and target
+      description: >-
+        Creates or replaces the minimum-supported version rule. Clients below
+        `min_version` are told that an upgrade is required. Requires `If-Match`
+        to match the current rule revision; use `"0"` when creating a rule that
+        does not exist yet.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatchParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MinSupportedRuleWrite"
+      responses:
+        "200":
+          description: The stored minimum-supported rule.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinSupportedRule"
+        "400":
+          description: The `min_version` value is not a normalized SemVer version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current rule revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/webhooks/github:
+    post:
+      operationId: receiveGithubWebhook
+      tags: [Webhooks]
+      summary: Receive a GitHub release webhook
+      description: >-
+        Receives GitHub release events verified with the HMAC-SHA256 signature
+        in `X-Hub-Signature-256` over the raw request body. Unrecognized events
+        are acknowledged and ignored. A recognized release becomes a draft
+        version: a non-prerelease SemVer tag creates a release draft, while a
+        prerelease or an authorized tag rule creates a beta or canary draft.
+      security:
+        - GithubWebhookSignature: []
+      parameters:
+        - name: X-Hub-Signature-256
+          in: header
+          required: true
+          description: GitHub HMAC-SHA256 signature of the raw request body, formatted as `sha256=<hex>`.
+          schema:
+            type: string
+            pattern: "^sha256=[0-9a-f]{64}$"
+        - name: X-GitHub-Event
+          in: header
+          required: true
+          description: GitHub webhook event name, for example `release`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            examples: [release]
+        - name: X-GitHub-Delivery
+          in: header
+          required: true
+          description: Unique delivery identifier used to deduplicate redelivered webhooks.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GithubWebhookPayload"
+      responses:
+        "202":
+          description: The webhook was accepted for processing.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubWebhookAccepted"
+        "400":
+          description: The webhook headers or payload are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: The webhook signature is missing or invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The delivery was already processed or conflicts with the current release state.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: >-
+        Bearer token forwarded by AxoAdmin after Cloudflare Access JWT
+        validation. The updates service maps the principal to roles.
+    GithubWebhookSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: HMAC-SHA256 signature of the raw webhook body using the configured GitHub webhook secret.
+  parameters:
+    IfMatchParam:
+      name: If-Match
+      in: header
+      required: true
+      description: Current revision entity tag, for example `"3"`.
+      schema:
+        type: string
+        minLength: 1
+    XAxlSourceParam:
+      name: X-Axl-Source
+      in: header
+      required: true
+      description: >-
+        How the check was triggered. Known values are `auto`, `manual`,
+        `website`, `mirror` and `unknown`; unrecognized values are accepted and
+        classified as `unknown` by analytics.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+        examples: [auto]
+    XAxlVersionParam:
+      name: X-Axl-Version
+      in: header
+      required: true
+      description: Current launcher version in SemVer format, for example `1.9.4` or `1.10.0-beta.1`.
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$'
+        examples: ["1.9.4"]
+    XAxlChannelParam:
+      name: X-Axl-Channel
+      in: header
+      required: true
+      description: Release channel the client is following.
+      schema:
+        $ref: "#/components/schemas/UpdateChannel"
+    XAxlPlatformParam:
+      name: X-Axl-Platform
+      in: header
+      required: true
+      description: Operating system of the client.
+      schema:
+        $ref: "#/components/schemas/UpdatePlatform"
+    XAxlArchParam:
+      name: X-Axl-Arch
+      in: header
+      required: true
+      description: CPU architecture of the client.
+      schema:
+        $ref: "#/components/schemas/UpdateArch"
+    XAxlPackageKindParam:
+      name: X-Axl-Package-Kind
+      in: header
+      required: true
+      description: >-
+        Package kind of the installation. Known values are `installer`,
+        `portable`, `system_managed` and `updater`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 32
+        examples: [installer, portable, system_managed, updater]
+    XAxlInstallIdParam:
+      name: X-Axl-Install-Id
+      in: header
+      required: true
+      description: >-
+        Anonymous, resettable, client-persisted installation identifier used
+        only for stable rollout bucketing and rate limiting.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    XAxlPriorityParam:
+      name: X-Axl-Priority
+      in: header
+      required: false
+      description: >-
+        Set to `true` for priority update checks (for example a user-initiated
+        check) that are bucketed with the priority rollout rate.
+      schema:
+        type: string
+        enum: ["true", "false"]
+        default: "false"
+    AcceptLanguageParam:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred language for localized titles, notes and instructions, for example `zh-CN`.
+      schema:
+        type: string
+        maxLength: 128
+        examples: [zh-CN]
+  headers:
+    RequestId:
+      description: Correlation identifier echoed from the request or generated by the gateway.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    RetryAfter:
+      description: Seconds the client should wait before retrying.
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+    RetryAfterOptional:
+      description: Suggested number of seconds to wait before retrying.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+    ETag:
+      description: Entity tag carrying the current revision or manifest identity. Send it back in `If-Match` or `If-None-Match`.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    CacheControl:
+      description: Cache directives for the response.
+      required: false
+      schema:
+        type: string
+    Vary:
+      description: Request headers that select the response representation.
+      required: false
+      schema:
+        type: string
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      description: Machine-readable error detail shared by every service.
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: >-
+            Stable machine-readable error code (for example `not_found`,
+            `revision_conflict` or `invalid_client_context`).
+        message:
+          type: string
+          description: Human-readable explanation suitable for logs.
+        request_id:
+          type: string
+          description: Correlation identifier; equals the `X-Request-ID` response header.
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      description: Shared error envelope returned by every service.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    RevisionConflictError:
+      description: >-
+        Returned when an `If-Match` precondition fails. The error code is
+        always `revision_conflict` and `details.current_revision` carries the
+        latest revision.
+      allOf:
+        - $ref: "#/components/schemas/ErrorEnvelope"
+        - type: object
+          required: [error]
+          properties:
+            error:
+              allOf:
+                - $ref: "#/components/schemas/ErrorDetail"
+                - type: object
+                  required: [code, details]
+                  properties:
+                    code:
+                      type: string
+                      enum: [revision_conflict]
+                      description: Always `revision_conflict`.
+                    details:
+                      type: object
+                      additionalProperties: false
+                      required: [current_revision]
+                      properties:
+                        current_revision:
+                          type: integer
+                          minimum: 0
+                          description: Current revision of the resource; refetch and retry.
+    InvalidField:
+      type: object
+      additionalProperties: false
+      description: A client context field that failed validation.
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+          description: Name of the offending header or body field, for example `X-Axl-Version`.
+        reason:
+          type: string
+          description: Human-readable reason the value was rejected.
+    ClientContextError:
+      description: >-
+        Validation error for client context headers or recheck bodies. The
+        envelope error code is `invalid_client_context`.
+      allOf:
+        - $ref: "#/components/schemas/ErrorEnvelope"
+        - type: object
+          properties:
+            missing_fields:
+              type: array
+              description: Required context fields that were absent or empty.
+              items:
+                type: string
+            invalid_fields:
+              type: array
+              description: Context fields that were present but failed validation.
+              items:
+                $ref: "#/components/schemas/InvalidField"
+    UpdateChannel:
+      type: string
+      description: Release channel.
+      enum: [release, beta, canary]
+    UpdatePlatform:
+      type: string
+      description: Operating system identifier used by Project-Sundial clients.
+      enum: [windows, linux, darwin]
+    UpdateArch:
+      type: string
+      description: CPU architecture identifier.
+      enum: [x86_64, aarch64]
+    UpgradeMethod:
+      type: string
+      description: How the recommended version should be installed.
+      enum: [in_app_updater, external_installer, system_managed]
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      description: Health probe response.
+      required: [status, service]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+          description: Always `ok` when the process is healthy.
+        service:
+          type: string
+          enum: [axl-updates]
+          description: Service identifier.
+    TauriPlatformTarget:
+      type: object
+      additionalProperties: false
+      description: Update payload for one Tauri target platform.
+      required: [signature, url]
+      properties:
+        signature:
+          type: string
+          minLength: 1
+          description: Non-empty Tauri updater signature for the payload.
+        url:
+          type: string
+          format: uri
+          description: Download URL of the updater payload.
+    TauriManifest:
+      type: object
+      additionalProperties: false
+      description: Legacy Tauri updater manifest returned by `/latest`.
+      required: [version, notes, pub_date, published_at, force_update, platforms]
+      properties:
+        version:
+          type: string
+          description: Version offered to the client.
+          examples: ["1.9.4"]
+        notes:
+          type: string
+          description: Release notes for the offered version.
+        pub_date:
+          type: string
+          format: date-time
+          description: Publication timestamp in RFC 3339 format.
+        published_at:
+          type: string
+          format: date-time
+          description: Catalog publication timestamp in RFC 3339 format.
+        force_update:
+          type: boolean
+          description: Whether the client must install this update.
+        platforms:
+          type: object
+          description: >-
+            Map from Tauri target platform identifier (`windows-x86_64`,
+            `windows-aarch64`, `linux-x86_64`, `linux-aarch64`,
+            `darwin-x86_64`, `darwin-aarch64`) to its signed payload.
+          additionalProperties:
+            $ref: "#/components/schemas/TauriPlatformTarget"
+    UpdateArtifact:
+      type: object
+      additionalProperties: false
+      description: A downloadable artifact belonging to a recommended version.
+      required: [id, kind, platform, arch, filename, size_bytes, sha256, url]
+      properties:
+        id:
+          type: string
+          description: Stable artifact identifier.
+        kind:
+          type: string
+          description: Artifact kind, for example `installer`, `portable`, `updater` or `checksum`.
+          examples: [updater]
+        platform:
+          $ref: "#/components/schemas/UpdatePlatform"
+        arch:
+          $ref: "#/components/schemas/UpdateArch"
+        filename:
+          type: string
+          description: File name of the artifact.
+          examples: [Axolotl_1.9.4_x64-setup.exe]
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Lowercase hexadecimal SHA-256 digest of the artifact.
+        signature:
+          type: string
+          minLength: 1
+          description: Optional updater signature for the artifact.
+        url:
+          type: string
+          format: uri
+          description: Download URL of the artifact.
+        download_resolve_url:
+          type: string
+          format: uri
+          description: Optional stable permalink that resolves to a signed download source.
+    UpdateRecommendation:
+      type: object
+      additionalProperties: false
+      description: The version and artifacts recommended for the client context.
+      required: [version, title, notes, size_bytes, upgrade_method, artifacts, published_at]
+      properties:
+        version:
+          type: string
+          description: Recommended version in normalized SemVer format.
+          examples: ["1.10.0"]
+        title:
+          type: string
+          description: Localized release title.
+        notes:
+          type: string
+          description: Localized release notes in Markdown.
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total download size of the recommended artifacts in bytes.
+        upgrade_method:
+          $ref: "#/components/schemas/UpgradeMethod"
+        instructions_url:
+          type: string
+          format: uri
+          description: Optional URL with upgrade instructions.
+        upgrade_hint:
+          type: string
+          description: Optional localized one-line hint shown next to the update action.
+        artifacts:
+          type: array
+          description: Artifacts the client may download for this recommendation.
+          items:
+            $ref: "#/components/schemas/UpdateArtifact"
+        published_at:
+          type: string
+          format: date-time
+          description: Time the recommended version was published.
+    RepairBlock:
+      type: object
+      additionalProperties: false
+      description: Rollback or repair guidance when the installed version is no longer acceptable.
+      required: [available, message]
+      properties:
+        available:
+          type: boolean
+          description: Whether an automated repair path is available.
+        message:
+          type: string
+          description: Localized explanation of why a repair is offered.
+        help_url:
+          type: string
+          format: uri
+          description: Optional URL with repair instructions.
+        manual_download_url:
+          type: string
+          format: uri
+          description: Optional URL for manually downloading a repair build.
+    RevocationNotice:
+      type: object
+      additionalProperties: false
+      description: Notice about a revoked version that may affect the client.
+      required: [version, title, impact, remediation]
+      properties:
+        version:
+          type: string
+          description: Revoked version the notice applies to.
+          examples: ["1.9.1"]
+        title:
+          type: string
+          description: Localized notice title.
+        impact:
+          type: string
+          description: Localized description of the impact on affected users.
+        remediation:
+          type: string
+          description: Localized guidance on what the user should do.
+        advisory_url:
+          type: string
+          format: uri
+          description: Optional URL of the full security advisory or incident report.
+    RevocationNoticeList:
+      type: object
+      additionalProperties: false
+      required: [notices]
+      properties:
+        notices:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevocationNotice"
+    UpdateCheckResponse:
+      type: object
+      additionalProperties: false
+      description: Result of a client update check.
+      required:
+        [current_version, channel, recommended, force_update, repair, notices, revision, checked_at]
+      properties:
+        current_version:
+          type: string
+          description: Echo of the version supplied by the client.
+        channel:
+          $ref: "#/components/schemas/UpdateChannel"
+        recommended:
+          description: Recommended update, or null when no update is available for the context.
+          oneOf:
+            - $ref: "#/components/schemas/UpdateRecommendation"
+            - type: "null"
+        force_update:
+          type: boolean
+          description: Whether the update is mandatory.
+        repair:
+          description: Repair guidance when the installed version must be replaced or repaired, otherwise null.
+          oneOf:
+            - $ref: "#/components/schemas/RepairBlock"
+            - type: "null"
+        notices:
+          type: array
+          description: Active revocation notices relevant to the client context.
+          items:
+            $ref: "#/components/schemas/RevocationNotice"
+        revision:
+          type: string
+          description: Opaque catalog revision; changes whenever the recommendation inputs change.
+        checked_at:
+          type: string
+          format: date-time
+          description: Server time when the decision was computed.
+    RecheckRequest:
+      type: object
+      additionalProperties: false
+      description: Staged update to verify before installation.
+      required: [target_version, artifact_sha256]
+      properties:
+        target_version:
+          type: string
+          maxLength: 64
+          pattern: '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$'
+          description: Version the client is about to install.
+          examples: ["1.10.0"]
+        artifact_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Lowercase hexadecimal SHA-256 digest of the staged artifact.
+    RecheckReason:
+      type: string
+      description: Why a staged update is no longer installable.
+      enum: [revoked, recommendation_changed, artifact_unavailable, unverifiable]
+    RecheckResponse:
+      type: object
+      additionalProperties: false
+      required: [installable, checked_at]
+      properties:
+        installable:
+          type: boolean
+          description: Whether the staged update may be installed now.
+        reason:
+          $ref: "#/components/schemas/RecheckReason"
+        recommendation:
+          description: Latest recommendation when one exists; may differ from the staged update.
+          oneOf:
+            - $ref: "#/components/schemas/UpdateRecommendation"
+            - type: "null"
+        notices:
+          type: array
+          description: Active revocation notices relevant to the client context.
+          items:
+            $ref: "#/components/schemas/RevocationNotice"
+        checked_at:
+          type: string
+          format: date-time
+          description: Server time when the decision was computed.
+    VersionStatus:
+      type: string
+      description: Lifecycle status of a release catalog version.
+      enum: [draft, pending, published, revoked]
+    ArtifactSummary:
+      type: object
+      additionalProperties: false
+      description: Metadata of an artifact attached to a version.
+      required: [id, kind, platform, arch, filename, size_bytes, sha256]
+      properties:
+        id:
+          type: string
+          description: Stable artifact identifier.
+        kind:
+          type: string
+          description: Artifact kind, for example `installer`, `portable`, `updater` or `signature`.
+          examples: [installer]
+        platform:
+          $ref: "#/components/schemas/UpdatePlatform"
+        arch:
+          $ref: "#/components/schemas/UpdateArch"
+        filename:
+          type: string
+          description: File name of the artifact.
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Lowercase hexadecimal SHA-256 digest of the artifact.
+        signature:
+          type: string
+          minLength: 1
+          description: Optional updater signature for the artifact.
+    VersionSummary:
+      type: object
+      additionalProperties: false
+      description: Release catalog version summary.
+      required: [version, title, notes, status, channels, published_at, revision, artifacts]
+      properties:
+        version:
+          type: string
+          description: Normalized SemVer version string.
+          examples: ["1.9.4"]
+        title:
+          type: string
+          description: Release title.
+        notes:
+          type: string
+          description: Release notes in Markdown.
+        status:
+          $ref: "#/components/schemas/VersionStatus"
+        channels:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Release channels the version belongs to.
+          items:
+            $ref: "#/components/schemas/UpdateChannel"
+        published_at:
+          type: [string, "null"]
+          format: date-time
+          description: Time of publication; null while the version is a draft or pending.
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+          description: Time of revocation; null or omitted when the version has not been revoked.
+        revision:
+          type: integer
+          minimum: 1
+          description: Monotonic document revision used for optimistic concurrency (`If-Match`).
+        artifacts:
+          type: array
+          description: Artifacts attached to the version.
+          items:
+            $ref: "#/components/schemas/ArtifactSummary"
+    VersionPage:
+      type: object
+      additionalProperties: false
+      description: Cursor-paginated version list for administrators.
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/VersionSummary"
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; null when there are no more results.
+    ArtifactWrite:
+      type: object
+      additionalProperties: false
+      description: Artifact metadata supplied when creating or updating a version.
+      required: [kind, platform, arch, filename, size_bytes, sha256]
+      properties:
+        kind:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: Artifact kind, for example `installer`, `portable` or `updater`.
+          examples: [installer]
+        platform:
+          $ref: "#/components/schemas/UpdatePlatform"
+        arch:
+          $ref: "#/components/schemas/UpdateArch"
+        filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: File name of the artifact.
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Lowercase hexadecimal SHA-256 digest of the artifact.
+        signature:
+          type: string
+          minLength: 1
+          description: Optional updater signature for the artifact.
+    VersionWrite:
+      type: object
+      additionalProperties: false
+      description: Document used to create a draft version.
+      required: [version, title, notes, channels]
+      properties:
+        version:
+          type: string
+          maxLength: 64
+          pattern: '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$'
+          description: Normalized SemVer version string; immutable once created.
+          examples: ["1.9.4"]
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Release title.
+        notes:
+          type: string
+          maxLength: 20000
+          description: Release notes in Markdown.
+        channels:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Release channels the version belongs to.
+          items:
+            $ref: "#/components/schemas/UpdateChannel"
+        artifacts:
+          type: array
+          description: Artifacts attached to the version.
+          items:
+            $ref: "#/components/schemas/ArtifactWrite"
+    VersionUpdate:
+      type: object
+      additionalProperties: false
+      description: Fields to update on a version; omitted fields are left unchanged.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Release title.
+        notes:
+          type: string
+          maxLength: 20000
+          description: Release notes in Markdown.
+        channels:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Release channels the version belongs to.
+          items:
+            $ref: "#/components/schemas/UpdateChannel"
+        artifacts:
+          type: array
+          description: Replacement artifact list.
+          items:
+            $ref: "#/components/schemas/ArtifactWrite"
+    ChannelPlanWrite:
+      type: object
+      additionalProperties: false
+      description: >-
+        Rollout plan for one version/channel/platform/package_kind tuple.
+        `priority_rate_bp` must be greater than or equal to `normal_rate_bp`.
+        Both rates are basis points between 0 and 10000. Rollout is monotonic:
+        bucket assignment is stable per `install_id`, so raising a rate only
+        adds clients and never removes previously selected clients.
+      required: [normal_rate_bp, priority_rate_bp, paused]
+      properties:
+        normal_rate_bp:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Rollout rate in basis points (0–10000) for regular checks.
+        priority_rate_bp:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Rollout rate in basis points (0–10000) for priority checks; must be >= `normal_rate_bp`.
+        paused:
+          type: boolean
+          description: When true the plan is paused and selects no new clients.
+    ChannelPlan:
+      type: object
+      additionalProperties: false
+      description: Stored rollout plan for one version/channel/platform/package_kind tuple.
+      required:
+        [
+          version,
+          channel,
+          platform,
+          package_kind,
+          normal_rate_bp,
+          priority_rate_bp,
+          paused,
+          updated_at,
+        ]
+      properties:
+        version:
+          type: string
+          description: Version the plan applies to.
+        channel:
+          $ref: "#/components/schemas/UpdateChannel"
+        platform:
+          $ref: "#/components/schemas/UpdatePlatform"
+        package_kind:
+          type: string
+          description: Package kind the plan applies to.
+          examples: [installer]
+        normal_rate_bp:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Rollout rate in basis points for regular checks.
+        priority_rate_bp:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Rollout rate in basis points for priority checks.
+        paused:
+          type: boolean
+          description: Whether the plan is paused.
+        updated_at:
+          type: string
+          format: date-time
+          description: Time of the last plan update.
+    VersionPlanList:
+      type: object
+      additionalProperties: false
+      required: [plans]
+      properties:
+        plans:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChannelPlan"
+    MinSupportedRuleWrite:
+      type: object
+      additionalProperties: false
+      required: [min_version]
+      properties:
+        min_version:
+          type: string
+          maxLength: 64
+          pattern: '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$'
+          description: Minimum supported version for the channel and target.
+          examples: ["1.8.0"]
+    MinSupportedRule:
+      type: object
+      additionalProperties: false
+      description: Minimum supported version rule for a channel and platform target.
+      required: [channel, target, min_version, revision, updated_at]
+      properties:
+        channel:
+          $ref: "#/components/schemas/UpdateChannel"
+        target:
+          type: string
+          description: Platform target identifier, for example `windows-x86_64`.
+          examples: [windows-x86_64]
+        min_version:
+          type: string
+          description: Minimum supported version in normalized SemVer format.
+          examples: ["1.8.0"]
+        revision:
+          type: integer
+          minimum: 0
+          description: Monotonic rule revision used for optimistic concurrency (`If-Match`).
+        updated_at:
+          type: string
+          format: date-time
+          description: Time of the last rule update.
+    GithubWebhookPayload:
+      type: object
+      additionalProperties: true
+      description: Raw GitHub webhook JSON payload; validated against the HMAC-SHA256 signature.
+      properties:
+        action:
+          type: string
+          description: GitHub webhook action, for example `published` or `prereleased`.
+        ref:
+          type: string
+          description: Git reference of the release, for example `refs/tags/v1.9.4`.
+        release:
+          type: object
+          additionalProperties: true
+          description: GitHub release object embedded in the webhook payload.
+    GithubWebhookAccepted:
+      type: object
+      additionalProperties: false
+      description: Acknowledgement of an accepted GitHub webhook delivery.
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [accepted]
+          description: Always `accepted`.
+        delivery_id:
+          type: string
+          description: GitHub delivery identifier from `X-GitHub-Delivery`.

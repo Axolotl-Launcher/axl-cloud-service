@@ -1,0 +1,33 @@
+{
+  "name": "axl-cloud-service",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "check": "pnpm run contracts:check && turbo run check",
+    "contracts:generate": "pnpm --filter @axl-cloud/contracts run generate",
+    "contracts:check": "pnpm --filter @axl-cloud/contracts run check",
+    "fmt": "oxfmt .",
+    "fmt:check": "oxfmt --check .",
+    "repo:lint": "oxlint packages apps",
+    "repo:spdx": "node scripts/check-spdx.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.0.0",
+    "pnpm": ">=12.0.0"
+  },
+  "packageManager": "pnpm@12.31.0"
+}

@@ -1,0 +1,1358 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+openapi: 3.1.0
+info:
+  title: Axolotl Cloud — Announcements API
+  version: 0.1.0
+  description: >-
+    Announcement delivery for Axolotl Launcher v1 (legacy endpoint) and
+    Project-Sundial (v1 endpoint), plus the RBAC-protected authoring API.
+    Every response carries an `X-Request-ID` header and every error uses the
+    shared `ErrorEnvelope`. Admin mutations use optimistic concurrency through
+    the `If-Match` header carrying the current revision.
+  license:
+    name: AGPL-3.0-or-later
+servers:
+  - url: https://api.axlmc.org
+    description: Production gateway
+tags:
+  - name: Public announcements
+    description: Legacy v1 compatibility endpoint consumed by Axolotl Launcher v1.
+  - name: Announcements
+    description: Public v1 announcement delivery for Project-Sundial.
+  - name: Announcements admin
+    description: RBAC-protected announcement authoring and publication.
+paths:
+  /api/public/announcements:
+    get:
+      operationId: listLegacyAnnouncements
+      tags: [Public announcements]
+      summary: List active legacy announcements
+      description: >-
+        Legacy compatibility endpoint. Returns active announcements filtered by
+        launcher version and channel, ordered by priority (critical first) and
+        then by `published_at` descending. At most 200 announcements are
+        returned. The legacy `stable` channel corresponds to the v1 `release`
+        channel. Response bodies must satisfy the launcher v1
+        `parseAnnouncements` constraints documented on `LegacyAnnouncement`.
+      parameters:
+        - name: version
+          in: query
+          required: false
+          description: Launcher version used for targeting, for example `1.9.4`.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.9.4"]
+        - name: channel
+          in: query
+          required: false
+          description: >-
+            Legacy release channel. Launcher v1 maps its `release` channel to
+            `stable` before calling this endpoint.
+          schema:
+            $ref: "#/components/schemas/LegacyChannel"
+      responses:
+        "200":
+          description: Active legacy announcements matching the client context.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyAnnouncementList"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/announcements:
+    get:
+      operationId: listAnnouncements
+      tags: [Announcements]
+      summary: List announcements for a client context
+      description: >-
+        Returns active announcements targeted at the supplied client context
+        with translations resolved for the requested language (falling back to
+        the default language when no exact match exists). Clients send
+        `install_id` so the server can bucket experiments and apply rate limits
+        without identifying the user. Supports conditional requests through
+        `If-None-Match`.
+      parameters:
+        - name: version
+          in: query
+          required: false
+          description: Launcher version, for example `1.9.4` or `1.9.5-beta.1`.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.9.4"]
+        - name: channel
+          in: query
+          required: false
+          description: Release channel reported by the launcher.
+          schema:
+            $ref: "#/components/schemas/AnnouncementChannel"
+        - name: platform
+          in: query
+          required: false
+          description: Operating system identifier, for example `windows`, `linux` or `darwin`.
+          schema:
+            type: string
+            maxLength: 32
+            examples: [windows]
+        - name: package_kind
+          in: query
+          required: false
+          description: Launcher package kind, for example `installer`, `portable` or `system_managed`.
+          schema:
+            type: string
+            maxLength: 32
+            examples: [installer]
+        - name: install_id
+          in: query
+          required: false
+          description: >-
+            Anonymous, resettable, client-persisted installation identifier
+            used only for stable bucketing and rate limiting.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: lang
+          in: query
+          required: false
+          description: Preferred BCP 47 language tag, for example `zh-CN`.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 35
+            examples: [zh-CN]
+        - name: priority
+          in: query
+          required: false
+          description: >-
+            When true, return only announcements that are eligible for priority
+            display at request time.
+          schema:
+            type: boolean
+            default: false
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Previously received ETag; a matching value yields `304 Not Modified`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Announcements resolved for the client context.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnouncementList"
+        "304":
+          description: Not modified; the supplied `If-None-Match` value matches the current ETag.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "400":
+          description: The client context query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/announcements:
+    get:
+      operationId: adminListAnnouncements
+      tags: [Announcements admin]
+      summary: List announcements for administration
+      description: >-
+        Lists announcements in every status with cursor pagination. Requires an
+        admin bearer token with an announcements authoring or read role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter by lifecycle status.
+          schema:
+            $ref: "#/components/schemas/AnnouncementStatus"
+        - name: lang
+          in: query
+          required: false
+          description: Only return announcements that have a translation for this BCP 47 language tag.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 35
+            examples: [zh-CN]
+        - name: version
+          in: query
+          required: false
+          description: Only return announcements whose targeting may apply to this launcher version.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.9.4"]
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of announcements to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque cursor returned as `next_cursor` by a previous page.
+          schema:
+            type: string
+            maxLength: 512
+      responses:
+        "200":
+          description: A page of announcements.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnouncementPage"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: adminCreateAnnouncement
+      tags: [Announcements admin]
+      summary: Create a draft announcement
+      description: >-
+        Creates a new announcement in `draft` status with revision 1. The
+        server allocates the announcement identifier. Requires an admin bearer
+        token with an announcements authoring role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnouncementWrite"
+      responses:
+        "201":
+          description: The draft announcement was created.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Announcement"
+        "400":
+          description: The announcement document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: A conflicting announcement already exists.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/announcements/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Announcement identifier (at most 100 characters).
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    get:
+      operationId: adminGetAnnouncement
+      tags: [Announcements admin]
+      summary: Get an announcement for administration
+      description: Returns the full announcement document including the current revision.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: The announcement document.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Announcement"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No announcement exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: adminUpdateAnnouncement
+      tags: [Announcements admin]
+      summary: Replace the editable fields of an announcement
+      description: >-
+        Replaces the complete editable announcement document and increments the
+        revision. `notify_on_edit` defaults to false and, when true on an
+        already published announcement, increments `notify_revision` so
+        clients notify the user again. Requires the `If-Match` header to match
+        the current revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: Current revision entity tag, for example `"3"`.
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnouncementWrite"
+      responses:
+        "200":
+          description: The updated announcement.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Announcement"
+        "400":
+          description: The announcement document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No announcement exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    delete:
+      operationId: adminDeleteAnnouncement
+      tags: [Announcements admin]
+      summary: Delete an announcement
+      description: Permanently deletes an announcement. Requires `If-Match` to match the current revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: Current revision entity tag, for example `"3"`.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "204":
+          description: The announcement was deleted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No announcement exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/announcements/{id}/publish:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Announcement identifier (at most 100 characters).
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    post:
+      operationId: adminPublishAnnouncement
+      tags: [Announcements admin]
+      summary: Publish an announcement
+      description: >-
+        Transitions a draft announcement to `scheduled` when `starts_at` lies in
+        the future, otherwise to `active`. Publishing an already active
+        announcement is a conflict. Requires `If-Match` to match the current
+        revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: Current revision entity tag, for example `"3"`.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: The published announcement.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Announcement"
+        "400":
+          description: The announcement is not publishable, for example because its schedule or translations are invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No announcement exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/announcements/{id}/withdraw:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Announcement identifier (at most 100 characters).
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    post:
+      operationId: adminWithdrawAnnouncement
+      tags: [Announcements admin]
+      summary: Withdraw an announcement
+      description: >-
+        Withdraws a scheduled or active announcement so that it is no longer
+        delivered to clients. Requires `If-Match` to match the current revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: Current revision entity tag, for example `"3"`.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: The withdrawn announcement.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Announcement"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No announcement exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The announcements service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: >-
+        Bearer token forwarded by AxoAdmin after Cloudflare Access JWT
+        validation. The announcements service maps the principal to roles.
+  headers:
+    RequestId:
+      description: Correlation identifier echoed from the request or generated by the gateway.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    RetryAfter:
+      description: Seconds the client should wait before retrying.
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+    RetryAfterOptional:
+      description: Suggested number of seconds to wait before retrying.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+    ETag:
+      description: Entity tag carrying the current revision, for example `"3"`. Send it back in `If-Match`.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    CacheControl:
+      description: Cache directives for the response, for example `public, max-age=60`.
+      required: false
+      schema:
+        type: string
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      description: Machine-readable error detail shared by every service.
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: >-
+            Stable machine-readable error code (for example `not_found`,
+            `revision_conflict` or `invalid_client_context`).
+        message:
+          type: string
+          description: Human-readable explanation suitable for logs.
+        request_id:
+          type: string
+          description: Correlation identifier; equals the `X-Request-ID` response header.
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      description: Shared error envelope returned by every service.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    RevisionConflictError:
+      description: >-
+        Returned when an `If-Match` precondition fails. The error code is
+        always `revision_conflict` and `details.current_revision` carries the
+        latest revision.
+      allOf:
+        - $ref: "#/components/schemas/ErrorEnvelope"
+        - type: object
+          required: [error]
+          properties:
+            error:
+              allOf:
+                - $ref: "#/components/schemas/ErrorDetail"
+                - type: object
+                  required: [code, details]
+                  properties:
+                    code:
+                      type: string
+                      enum: [revision_conflict]
+                      description: Always `revision_conflict`.
+                    details:
+                      type: object
+                      additionalProperties: false
+                      required: [current_revision]
+                      properties:
+                        current_revision:
+                          type: integer
+                          minimum: 0
+                          description: Current revision of the resource; refetch and retry.
+    LegacyChannel:
+      type: string
+      description: Legacy release channel.
+      enum: [stable, beta]
+    AnnouncementChannel:
+      type: string
+      description: Release channel reported by a v1 client.
+      enum: [release, beta, canary, stable]
+    AnnouncementType:
+      type: string
+      description: Presentation type requested by the announcement author.
+      enum: [modal, notification]
+    AnnouncementPriority:
+      type: string
+      description: Delivery priority; `critical` announcements sort first.
+      enum: [low, normal, high, critical]
+    AnnouncementStatus:
+      type: string
+      description: Lifecycle status of an announcement.
+      enum: [draft, scheduled, active, expired, withdrawn]
+    Placement:
+      type: string
+      description: Surface where the launcher may display the announcement.
+      enum: [banner, list]
+    LegacyAnnouncement:
+      type: object
+      additionalProperties: false
+      description: >-
+        Legacy announcement object. Compatibility constraints from launcher v1
+        `parseAnnouncements`: at most 200 items per response, `id` unique and at
+        most 100 characters, `title` non-empty and at most 120 characters,
+        `content` at most 20000 characters, `summary` at most 300 characters,
+        `action_url` an absolute http(s) URL without embedded credentials, and
+        all timestamps parseable ISO 8601 date-times.
+      required:
+        - id
+        - title
+        - summary
+        - content
+        - type
+        - priority
+        - starts_at
+        - ends_at
+        - target_version
+        - target_channel
+        - action_label
+        - action_url
+        - published_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Stable identifier, unique within a response.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Non-empty display title.
+        summary:
+          type: [string, "null"]
+          maxLength: 300
+          description: Optional short summary; null when absent.
+        content:
+          type: string
+          maxLength: 20000
+          description: Announcement body.
+        type:
+          $ref: "#/components/schemas/AnnouncementType"
+        priority:
+          $ref: "#/components/schemas/AnnouncementPriority"
+        starts_at:
+          type: string
+          format: date-time
+          description: ISO 8601 date-time when the announcement becomes visible.
+        ends_at:
+          type: [string, "null"]
+          format: date-time
+          description: ISO 8601 date-time when the announcement expires; null when open-ended.
+        target_version:
+          type: [string, "null"]
+          maxLength: 64
+          description: Launcher version selector; null when the announcement targets all versions.
+        target_channel:
+          description: Legacy channel selector; null when the announcement targets all channels.
+          oneOf:
+            - $ref: "#/components/schemas/LegacyChannel"
+            - type: "null"
+        action_label:
+          type: [string, "null"]
+          maxLength: 80
+          description: Optional call-to-action label; null when there is no action.
+        action_url:
+          type: [string, "null"]
+          format: uri
+          description: Optional absolute http(s) call-to-action URL without credentials; null when absent.
+        published_at:
+          type: string
+          format: date-time
+          description: ISO 8601 date-time when the announcement was first published.
+        updated_at:
+          type: string
+          format: date-time
+          description: ISO 8601 date-time of the last content update.
+    LegacyAnnouncementList:
+      type: object
+      additionalProperties: false
+      required: [announcements]
+      properties:
+        announcements:
+          type: array
+          maxItems: 200
+          description: Active legacy announcements, at most 200 items.
+          items:
+            $ref: "#/components/schemas/LegacyAnnouncement"
+    Translation:
+      type: object
+      additionalProperties: false
+      description: Localized content authored for an announcement.
+      required: [lang, title, content_markdown]
+      properties:
+        lang:
+          type: string
+          minLength: 2
+          maxLength: 35
+          description: BCP 47 language tag, for example `zh-CN`.
+          examples: [zh-CN]
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Localized title.
+        summary:
+          type: string
+          maxLength: 300
+          description: Optional localized summary.
+        content_markdown:
+          type: string
+          maxLength: 20000
+          description: Localized Markdown body; rendered server-side into `resolved.content_html`.
+        action_label:
+          type: string
+          maxLength: 80
+          description: Optional localized call-to-action label.
+        action_url:
+          type: string
+          format: uri
+          description: Optional absolute http(s) call-to-action URL without credentials.
+    ResolvedLink:
+      type: object
+      additionalProperties: false
+      description: A link extracted from the rendered announcement HTML.
+      required: [url, domain]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Absolute URL of the link.
+        label:
+          type: string
+          description: Visible link text when present.
+        domain:
+          type: string
+          description: Hostname of the link target, for example `axlmc.org`.
+    ResolvedAnnouncement:
+      type: object
+      additionalProperties: false
+      description: Server-rendered announcement content for the resolved language.
+      required: [lang, title, content_html, links]
+      properties:
+        lang:
+          type: string
+          description: BCP 47 language tag of the translation that was selected.
+          examples: [zh-CN]
+        title:
+          type: string
+          description: Resolved title.
+        summary:
+          type: string
+          description: Resolved summary when present.
+        content_html:
+          type: string
+          description: Sanitized HTML rendered from the Markdown translation.
+        links:
+          type: array
+          description: Links found in `content_html`.
+          items:
+            $ref: "#/components/schemas/ResolvedLink"
+    Targeting:
+      type: object
+      additionalProperties: false
+      description: >-
+        Client-context selectors. Omitted selectors match every client. When
+        `all` is true the announcement matches all clients regardless of the
+        other selectors.
+      properties:
+        all:
+          type: boolean
+          default: false
+          description: When true, matches every client context.
+        channels:
+          type: array
+          uniqueItems: true
+          description: Release channels the announcement targets.
+          items:
+            $ref: "#/components/schemas/AnnouncementChannel"
+        version_range:
+          type: string
+          maxLength: 256
+          description: SemVer range expression evaluated against the launcher version, for example `>=1.9.0 <2.0.0`.
+          examples: [">=1.9.0 <2.0.0"]
+        platforms:
+          type: array
+          uniqueItems: true
+          description: Platform identifiers the announcement targets, for example `windows`.
+          items:
+            type: string
+            maxLength: 32
+        package_kinds:
+          type: array
+          uniqueItems: true
+          description: Package kinds the announcement targets, for example `installer`.
+          items:
+            type: string
+            maxLength: 32
+        recommended_version_range:
+          type: string
+          maxLength: 256
+          description: >-
+            SemVer range of recommended launcher versions. Clients outside
+            this range may surface upgrade guidance with the announcement.
+          examples: [">=1.10.0"]
+    Announcement:
+      type: object
+      additionalProperties: false
+      description: Full announcement document as returned to clients and administrators.
+      required:
+        - id
+        - revision
+        - notify_revision
+        - status
+        - placements
+        - priority
+        - type
+        - translations
+        - resolved
+        - targeting
+        - starts_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Stable announcement identifier.
+        revision:
+          type: integer
+          minimum: 1
+          description: Monotonic document revision used for optimistic concurrency (`If-Match`).
+        notify_revision:
+          type: integer
+          minimum: 0
+          description: >-
+            Monotonic counter incremented when clients should notify the user
+            again, for example after a published edit with `notify_on_edit`.
+        status:
+          $ref: "#/components/schemas/AnnouncementStatus"
+        placements:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Surfaces where the announcement may be displayed.
+          items:
+            $ref: "#/components/schemas/Placement"
+        priority:
+          $ref: "#/components/schemas/AnnouncementPriority"
+        type:
+          description: Presentation type; null lets the client choose based on placement.
+          oneOf:
+            - $ref: "#/components/schemas/AnnouncementType"
+            - type: "null"
+        translations:
+          type: array
+          minItems: 1
+          description: Authored translations of the announcement.
+          items:
+            $ref: "#/components/schemas/Translation"
+        resolved:
+          $ref: "#/components/schemas/ResolvedAnnouncement"
+        targeting:
+          $ref: "#/components/schemas/Targeting"
+        starts_at:
+          type: string
+          format: date-time
+          description: Start of the visibility window.
+        ends_at:
+          type: string
+          format: date-time
+          description: End of the visibility window; omitted when open-ended.
+        published_at:
+          type: string
+          format: date-time
+          description: Time of first publication; omitted while the announcement is a draft.
+        updated_at:
+          type: string
+          format: date-time
+          description: Time of the last update.
+    AnnouncementList:
+      type: object
+      additionalProperties: false
+      required: [announcements]
+      properties:
+        announcements:
+          type: array
+          maxItems: 200
+          description: Announcements matching the client context.
+          items:
+            $ref: "#/components/schemas/Announcement"
+    AnnouncementPage:
+      type: object
+      additionalProperties: false
+      description: Cursor-paginated announcement list for administrators.
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Announcement"
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; null when there are no more results.
+    AnnouncementWrite:
+      type: object
+      additionalProperties: false
+      description: Editable announcement document used for creation and full replacement updates.
+      required: [translations, placements, priority, targeting]
+      properties:
+        translations:
+          type: array
+          minItems: 1
+          description: Authored translations; at least one is required.
+          items:
+            $ref: "#/components/schemas/Translation"
+        placements:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Surfaces where the announcement may be displayed.
+          items:
+            $ref: "#/components/schemas/Placement"
+        priority:
+          $ref: "#/components/schemas/AnnouncementPriority"
+        type:
+          description: Optional presentation type.
+          oneOf:
+            - $ref: "#/components/schemas/AnnouncementType"
+            - type: "null"
+        targeting:
+          $ref: "#/components/schemas/Targeting"
+        starts_at:
+          type: [string, "null"]
+          format: date-time
+          description: Start of the visibility window; null means immediately on publication.
+        ends_at:
+          type: [string, "null"]
+          format: date-time
+          description: End of the visibility window; null means open-ended.
+        notify_on_edit:
+          type: boolean
+          default: false
+          description: >-
+            When true and the announcement has been published, increment
+            `notify_revision` so clients notify users again.

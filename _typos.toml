@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# typos spellchecker. Only exceptions live here; add a word only after typos
+# flags it on text that is genuinely correct.
+[files]
+extend-exclude = ["node_modules/", "dist/", "pnpm-lock.yaml", "go.sum", "LICENSES/", "LICENSE"]
+
+[default.extend-words]
+axolotl = "axolotl"
+axlauncher = "axlauncher"
+axlmc = "axlmc"
+elysia = "elysia"
+oxynote = "oxynote"
+sundial = "sundial"

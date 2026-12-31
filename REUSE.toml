@@ -1,0 +1,30 @@
+# REUSE 3.3 configuration.
+#
+# Most files carry their own SPDX tags. This file covers exceptions such as
+# root documentation, generated lockfiles and formats without comment syntax.
+
+version = 1
+
+[[annotations]]
+path = [
+  "README.md",
+  "LICENSE",
+  "LICENSES/**",
+  "pnpm-lock.yaml",
+  "go.work",
+  "go.work.sum",
+  "go.sum",
+  "**/go.sum",
+  "**/*.json",
+  "**/*.jsonc",
+  "**/node_modules/**",
+  "**/.turbo/**",
+  "**/dist/**",
+  ".gitignore",
+  ".gitattributes",
+  ".editorconfig",
+  "REUSE.toml",
+  ".env.example",
+]
+SPDX-FileCopyrightText = "2026 Axolotl Team"
+SPDX-License-Identifier = "AGPL-3.0-or-later"

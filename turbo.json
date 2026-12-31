@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+{
+  "$schema": "./node_modules/turbo/schema.json",
+  "ui": "stream",
+  // Shared inputs for every task. Go workspace files and shared Go packages
+  // live outside any single package, so changing them invalidates Go builds.
+  "globalDependencies": [
+    "go.work",
+    "go.work.sum",
+    "tsconfig.base.json",
+    "pnpm-workspace.yaml",
+    "packages/go/**"
+  ],
+  "globalPassThroughEnv": [
+    "GO*",
+    "CGO_*",
+    "GOPATH",
+    "GOMODCACHE",
+    "GOCACHE",
+    "GOTOOLCHAIN",
+    "GOPROXY",
+    "GOSUMDB",
+    "DATABASE_URL",
+    "TEST_DATABASE_URL",
+    "LOG_LEVEL"
+  ],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+      "passThroughEnv": ["*"]
+    },
+    "test": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "lint": {
+      "cache": false
+    },
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
+    "check": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    },
+    "@axl-cloud/go-contracts#build": {
+      "outputs": []
+    },
+    "db:migrate": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    }
+  }
+}

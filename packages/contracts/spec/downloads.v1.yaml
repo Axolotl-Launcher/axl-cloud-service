@@ -1,0 +1,953 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+openapi: 3.1.0
+info:
+  title: Axolotl Cloud — Downloads API
+  version: 0.1.0
+  description: >-
+    Artifact distribution through the legacy `/dist/{version}/{filename}`
+    route, the public `/dl/{artifact_id}` permalink, the v1 source resolver
+    and the authenticated mirror agent protocol. Every response carries an
+    `X-Request-ID` header and every error uses the shared `ErrorEnvelope`.
+  license:
+    name: AGPL-3.0-or-later
+servers:
+  - url: https://api.axlmc.org
+    description: Production gateway
+tags:
+  - name: Distribution
+    description: Legacy direct file distribution with range and redirect support.
+  - name: Downloads
+    description: Public download permalink and source resolution for Project-Sundial.
+  - name: Mirror agent
+    description: Authenticated protocol used by managed mirror agents.
+paths:
+  /dist/{version}/{filename}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Published version string, for example `1.9.4`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: ["1.9.4"]
+      - name: filename
+        in: path
+        required: true
+        description: File name of a published artifact.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]*$"
+          examples: [Axolotl_1.9.4_x64-setup.exe]
+    get:
+      operationId: downloadDistFile
+      tags: [Distribution]
+      summary: Download a published artifact
+      description: >-
+        Serves a published artifact from the origin, or responds `302` with a
+        `Location` header pointing at an approved alternate source when the
+        file is not stored locally. Supports single byte ranges (`Range`) and
+        conditional requests (`If-None-Match`).
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          description: Single byte range, for example `bytes=0-1048575`.
+          schema:
+            type: string
+            examples: ["bytes=0-1048575"]
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Previously received ETag; a matching value yields `304 Not Modified`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The complete artifact body.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Accept-Ranges:
+              $ref: "#/components/headers/AcceptRanges"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Content-Length:
+              $ref: "#/components/headers/ContentLength"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: The requested byte range of the artifact.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Accept-Ranges:
+              $ref: "#/components/headers/AcceptRanges"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Content-Length:
+              $ref: "#/components/headers/ContentLength"
+            Content-Range:
+              $ref: "#/components/headers/ContentRange"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "302":
+          description: Redirect to an alternate approved download source.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Location:
+              $ref: "#/components/headers/Location"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "304":
+          description: Not modified; the supplied `If-None-Match` value matches the current ETag.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "403":
+          description: Direct origin access is not allowed for this client.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No published artifact matches the version and filename.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "416":
+          description: The requested byte range is not satisfiable for this artifact.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Content-Range:
+              $ref: "#/components/headers/ContentRange"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The distribution backend is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    head:
+      operationId: headDistFile
+      tags: [Distribution]
+      summary: Inspect a published artifact
+      description: >-
+        Returns the same status and metadata headers as `GET` without a
+        response body.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Previously received ETag; a matching value yields `304 Not Modified`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The artifact metadata headers.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Accept-Ranges:
+              $ref: "#/components/headers/AcceptRanges"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Content-Length:
+              $ref: "#/components/headers/ContentLength"
+        "302":
+          description: The artifact would redirect to an alternate approved download source.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Location:
+              $ref: "#/components/headers/Location"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "304":
+          description: Not modified; the supplied `If-None-Match` value matches the current ETag.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "403":
+          description: Direct origin access is not allowed for this client.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+        "404":
+          description: No published artifact matches the version and filename.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+        "416":
+          description: The requested byte range is not satisfiable for this artifact.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Content-Range:
+              $ref: "#/components/headers/ContentRange"
+        "503":
+          description: The distribution backend is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+    options:
+      operationId: optionsDistFile
+      tags: [Distribution]
+      summary: Discover allowed methods for a published artifact
+      description: CORS preflight response advertising the methods supported by the artifact route.
+      responses:
+        "204":
+          description: Allowed methods and CORS preflight headers.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Allow:
+              $ref: "#/components/headers/Allow"
+            Access-Control-Allow-Methods:
+              $ref: "#/components/headers/AccessControlAllowMethods"
+            Access-Control-Allow-Headers:
+              $ref: "#/components/headers/AccessControlAllowHeaders"
+            Access-Control-Max-Age:
+              $ref: "#/components/headers/AccessControlMaxAge"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "403":
+          description: Preflight is not allowed for this origin.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No published artifact matches the version and filename.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /dl/{artifact_id}:
+    parameters:
+      - name: artifact_id
+        in: path
+        required: true
+        description: Stable artifact identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    get:
+      operationId: downloadPermalink
+      tags: [Downloads]
+      summary: Download an artifact through its public permalink
+      description: >-
+        Resolves the artifact to a download source. Depending on the selected
+        source the service responds with a `302` redirect or streams the file
+        directly with range support. When no source is available the service
+        returns `503` with error code `download_sources_unavailable` and a
+        `Retry-After` header.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          description: Single byte range, for example `bytes=0-1048575`.
+          schema:
+            type: string
+            examples: ["bytes=0-1048575"]
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Previously received ETag; a matching value yields `304 Not Modified`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The artifact streamed through the service.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Accept-Ranges:
+              $ref: "#/components/headers/AcceptRanges"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Content-Length:
+              $ref: "#/components/headers/ContentLength"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: The requested byte range streamed through the service.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Accept-Ranges:
+              $ref: "#/components/headers/AcceptRanges"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Content-Length:
+              $ref: "#/components/headers/ContentLength"
+            Content-Range:
+              $ref: "#/components/headers/ContentRange"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "302":
+          description: Redirect to the chosen download source.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Location:
+              $ref: "#/components/headers/Location"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "304":
+          description: Not modified; the supplied `If-None-Match` value matches the current ETag.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "404":
+          description: No public artifact exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: No download source is currently available (error code `download_sources_unavailable`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/downloads/resolve:
+    get:
+      operationId: resolveDownload
+      tags: [Downloads]
+      summary: Resolve an artifact to ordered download candidates
+      description: >-
+        Returns the artifact metadata and an ordered list of download source
+        candidates. Lower `priority` values are preferred. The candidate list
+        expires at `expires_at`.
+      parameters:
+        - name: artifact_id
+          in: query
+          required: true
+          description: Stable artifact identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: platform
+          in: query
+          required: false
+          description: Optional client platform hint used to pick platform-specific sources.
+          schema:
+            $ref: "#/components/schemas/DownloadPlatform"
+        - name: arch
+          in: query
+          required: false
+          description: Optional client architecture hint used to pick architecture-specific sources.
+          schema:
+            $ref: "#/components/schemas/DownloadArch"
+      responses:
+        "200":
+          description: The artifact metadata and ordered download candidates.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DownloadResolveResponse"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No public artifact exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: No download source is currently available (error code `download_sources_unavailable`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/mirror-agent/heartbeat:
+    post:
+      operationId: mirrorAgentHeartbeat
+      tags: [Mirror agent]
+      summary: Report mirror agent health and capacity
+      description: Authenticated mirror agents periodically report liveness, capacity and synced artifact count.
+      security:
+        - MirrorToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MirrorHeartbeatRequest"
+      responses:
+        "200":
+          description: Heartbeat accepted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorHeartbeatResponse"
+        "400":
+          description: The heartbeat document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid mirror agent token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The mirror agent token has been revoked or is not allowed to report.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/mirror-agent/manifest:
+    get:
+      operationId: mirrorAgentManifest
+      tags: [Mirror agent]
+      summary: Fetch the signed mirror manifest
+      description: >-
+        Returns the signed desired artifact list and the artifact identifiers
+        the mirror agent must purge. `signature` is an Ed25519 signature over
+        the canonical JSON serialization of this document with `signature`
+        removed, verifiable with the key identified by `key_id`.
+      security:
+        - MirrorToken: []
+      responses:
+        "200":
+          description: The signed mirror manifest.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorManifest"
+        "401":
+          description: Missing or invalid mirror agent token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The mirror agent token has been revoked or is not allowed to fetch manifests.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/mirror-agent/purge-ack:
+    post:
+      operationId: mirrorAgentPurgeAck
+      tags: [Mirror agent]
+      summary: Acknowledge completion of a purge
+      description: Confirms that the mirror agent removed the requested artifacts from its storage.
+      security:
+        - MirrorToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MirrorPurgeAckRequest"
+      responses:
+        "200":
+          description: Purge acknowledgement recorded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorPurgeAckResponse"
+        "400":
+          description: The purge acknowledgement fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid mirror agent token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The mirror agent token has been revoked or is not allowed to acknowledge purges.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  securitySchemes:
+    MirrorToken:
+      type: apiKey
+      in: header
+      name: X-Mirror-Token
+      description: Per-mirror agent bearer secret issued by the mirrors service.
+  headers:
+    RequestId:
+      description: Correlation identifier echoed from the request or generated by the gateway.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    RetryAfter:
+      description: Seconds the client should wait before retrying.
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+    RetryAfterOptional:
+      description: Suggested number of seconds to wait before retrying.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+    ETag:
+      description: Entity tag identifying the current representation of the artifact.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    AcceptRanges:
+      description: Advertises supported range units, for example `bytes`.
+      required: true
+      schema:
+        type: string
+        examples: [bytes]
+    CacheControl:
+      description: Cache directives for the response.
+      required: false
+      schema:
+        type: string
+    ContentLength:
+      description: Size in bytes of the response body or selected byte range.
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    ContentRange:
+      description: Byte range included in a `206` response (`bytes start-end/total`) or `bytes */total` on `416`.
+      required: true
+      schema:
+        type: string
+        examples: ["bytes 0-1048575/5242880"]
+    Location:
+      description: Absolute URL of the chosen download source.
+      required: true
+      schema:
+        type: string
+        format: uri
+    Allow:
+      description: Comma-separated list of methods allowed on this resource.
+      required: true
+      schema:
+        type: string
+        examples: ["GET, HEAD, OPTIONS"]
+    AccessControlAllowMethods:
+      description: Methods advertised for CORS preflight.
+      required: true
+      schema:
+        type: string
+        examples: ["GET, HEAD, OPTIONS"]
+    AccessControlAllowHeaders:
+      description: Request headers advertised for CORS preflight.
+      required: false
+      schema:
+        type: string
+    AccessControlMaxAge:
+      description: Seconds a browser may cache the CORS preflight result.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      description: Machine-readable error detail shared by every service.
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: >-
+            Stable machine-readable error code (for example `not_found`,
+            `revision_conflict` or `invalid_client_context`).
+        message:
+          type: string
+          description: Human-readable explanation suitable for logs.
+        request_id:
+          type: string
+          description: Correlation identifier; equals the `X-Request-ID` response header.
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      description: Shared error envelope returned by every service.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    DownloadPlatform:
+      type: string
+      description: Client operating system hint.
+      enum: [windows, linux, darwin]
+    DownloadArch:
+      type: string
+      description: Client CPU architecture hint.
+      enum: [x86_64, aarch64]
+    DownloadSource:
+      type: string
+      description: Kind of download source.
+      enum: [origin, github, mirror, cdn]
+    DownloadArtifactRef:
+      type: object
+      additionalProperties: false
+      description: Public metadata of the resolved artifact.
+      required: [id, filename, size_bytes, sha256]
+      properties:
+        id:
+          type: string
+          description: Stable artifact identifier.
+        filename:
+          type: string
+          description: File name of the artifact.
+          examples: [Axolotl_1.9.4_x64-setup.exe]
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Lowercase hexadecimal SHA-256 digest of the artifact.
+    DownloadCandidate:
+      type: object
+      additionalProperties: false
+      description: A concrete download source for an artifact.
+      required: [url, source, priority]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: URL the client should request to download the artifact.
+        source:
+          $ref: "#/components/schemas/DownloadSource"
+        region:
+          type: string
+          description: Optional geographic region label of the source, for example `cn-east`.
+          examples: [cn-east]
+        priority:
+          type: integer
+          minimum: 0
+          description: Preference order; lower values are tried first.
+        mirror_id:
+          type: string
+          description: Identifier of the managed mirror when `source` is `mirror`.
+    DownloadResolveResponse:
+      type: object
+      additionalProperties: false
+      description: Artifact metadata together with ordered download candidates.
+      required: [artifact, candidates, expires_at]
+      properties:
+        artifact:
+          $ref: "#/components/schemas/DownloadArtifactRef"
+        candidates:
+          type: array
+          minItems: 1
+          description: Download candidates sorted by ascending `priority`.
+          items:
+            $ref: "#/components/schemas/DownloadCandidate"
+        expires_at:
+          type: string
+          format: date-time
+          description: Time after which the candidate list should be resolved again.
+    MirrorHeartbeatRequest:
+      type: object
+      additionalProperties: false
+      description: Periodic status report from a mirror agent.
+      required: [agent_version]
+      properties:
+        agent_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Version of the mirror agent software.
+          examples: ["0.1.0"]
+        capacity_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total storage capacity of the mirror in bytes.
+        used_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Storage currently used by mirrored artifacts in bytes.
+        artifacts_synced:
+          type: integer
+          minimum: 0
+          description: Number of artifacts currently available on the mirror.
+    MirrorHeartbeatResponse:
+      type: object
+      additionalProperties: false
+      description: Acknowledgement of a mirror heartbeat.
+      required: [server_time, acknowledged]
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: Server time when the heartbeat was processed.
+        acknowledged:
+          type: boolean
+          description: Whether the heartbeat was recorded.
+        heartbeat_interval_seconds:
+          type: integer
+          minimum: 1
+          description: Suggested delay in seconds until the next heartbeat.
+        desired_revision:
+          type: string
+          description: Revision of the manifest the server currently considers desired for this mirror.
+    MirrorDesiredArtifact:
+      type: object
+      additionalProperties: false
+      description: An artifact the mirror agent should keep available.
+      required: [artifact_id, version, filename, size_bytes, sha256, url]
+      properties:
+        artifact_id:
+          type: string
+          description: Stable artifact identifier.
+        version:
+          type: string
+          description: Version the artifact belongs to.
+          examples: ["1.9.4"]
+        filename:
+          type: string
+          description: File name of the artifact.
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Lowercase hexadecimal SHA-256 digest of the artifact.
+        url:
+          type: string
+          format: uri
+          description: Origin URL from which the mirror agent can fetch the artifact.
+    MirrorManifest:
+      type: object
+      additionalProperties: false
+      description: >-
+        Signed desired state for a mirror agent. `signature` is an Ed25519
+        signature over the canonical JSON serialization of this document with
+        `signature` removed.
+      required: [revision, issued_at, key_id, signature, desired_artifacts, purge_artifact_ids]
+      properties:
+        revision:
+          type: string
+          description: Opaque manifest revision; changes whenever the desired state changes.
+        issued_at:
+          type: string
+          format: date-time
+          description: Time the manifest was issued.
+        key_id:
+          type: string
+          description: Identifier of the signing key.
+        signature:
+          type: string
+          description: Base64-encoded Ed25519 signature over the canonical manifest without `signature`.
+        desired_artifacts:
+          type: array
+          description: Artifacts the mirror agent should hold.
+          items:
+            $ref: "#/components/schemas/MirrorDesiredArtifact"
+        purge_artifact_ids:
+          type: array
+          description: Artifact identifiers the mirror agent must delete and acknowledge.
+          items:
+            type: string
+    MirrorPurgeAckRequest:
+      type: object
+      additionalProperties: false
+      description: Acknowledgement that a purge request has been completed.
+      required: [artifact_ids, completed_at]
+      properties:
+        artifact_ids:
+          type: array
+          description: Artifact identifiers that were purged.
+          items:
+            type: string
+        completed_at:
+          type: string
+          format: date-time
+          description: Time the purge completed on the mirror.
+    MirrorPurgeAckResponse:
+      type: object
+      additionalProperties: false
+      description: Acknowledgement of a recorded purge.
+      required: [acknowledged, server_time]
+      properties:
+        acknowledged:
+          type: boolean
+          description: Whether the purge acknowledgement was recorded.
+        server_time:
+          type: string
+          format: date-time
+          description: Server time when the acknowledgement was processed.

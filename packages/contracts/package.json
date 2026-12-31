@@ -1,0 +1,22 @@
+{
+  "name": "@axl-cloud/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "oxlint scripts src test",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "bun test",
+    "generate": "bun run scripts/generate.ts",
+    "check": "bun run scripts/generate.ts --check && tsc -p tsconfig.json && bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "openapi-typescript": "catalog:",
+    "typescript": "catalog:"
+  }
+}

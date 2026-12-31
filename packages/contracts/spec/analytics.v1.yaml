@@ -1,0 +1,628 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+openapi: 3.1.0
+info:
+  title: Axolotl Cloud — Analytics Reports API
+  version: 0.1.0
+  description: >-
+    Aggregated operational reports for administrators. Reports never expose
+    raw IP or user-agent rows; daily distinct egress counts use a daily
+    rotating HMAC salt. Every response carries an `X-Request-ID` header and
+    every error uses the shared `ErrorEnvelope`.
+  license:
+    name: AGPL-3.0-or-later
+servers:
+  - url: https://api.axlmc.org
+    description: Production gateway
+tags:
+  - name: Analytics admin
+    description: RBAC-protected aggregated analytics reports.
+paths:
+  /v1/admin/analytics/overview:
+    get:
+      operationId: getAnalyticsOverview
+      tags: [Analytics admin]
+      summary: Get an overview of traffic and failures
+      description: >-
+        Returns request, failure and latency aggregates per route class for the
+        requested window, plus update-check distinct egress estimates when
+        available. Requires an admin bearer token with the `analytics.read` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: Inclusive start of the reporting window.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          description: Exclusive end of the reporting window.
+          schema:
+            type: string
+            format: date-time
+        - name: route_class
+          in: query
+          required: false
+          description: Optional route class filter, for example `updates.check`.
+          schema:
+            type: string
+            maxLength: 64
+            examples: [updates.check]
+      responses:
+        "200":
+          description: Aggregated overview for the reporting window.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsOverview"
+        "400":
+          description: The reporting window or filters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `analytics.read` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The analytics service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/analytics/breakdown:
+    get:
+      operationId: getAnalyticsBreakdown
+      tags: [Analytics admin]
+      summary: Break down requests by a client dimension
+      description: >-
+        Returns request counts and shares grouped by one client dimension for
+        the requested window. Requires an admin bearer token with the
+        `analytics.read` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: dimension
+          in: query
+          required: true
+          description: Dimension used to group requests.
+          schema:
+            $ref: "#/components/schemas/AnalyticsDimension"
+        - name: from
+          in: query
+          required: true
+          description: Inclusive start of the reporting window.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          description: Exclusive end of the reporting window.
+          schema:
+            type: string
+            format: date-time
+        - name: route_class
+          in: query
+          required: false
+          description: Optional route class filter, for example `downloads.resolve`.
+          schema:
+            type: string
+            maxLength: 64
+            examples: [downloads.resolve]
+      responses:
+        "200":
+          description: Request breakdown by the requested dimension.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsBreakdown"
+        "400":
+          description: The reporting window, dimension or filters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `analytics.read` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The analytics service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/analytics/failures:
+    get:
+      operationId: getAnalyticsFailures
+      tags: [Analytics admin]
+      summary: List failure counts by route class and code
+      description: >-
+        Returns failure counts grouped by route class and error code for the
+        requested window. Requires an admin bearer token with the
+        `analytics.read` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: Inclusive start of the reporting window.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          description: Exclusive end of the reporting window.
+          schema:
+            type: string
+            format: date-time
+        - name: route_class
+          in: query
+          required: false
+          description: Optional route class filter, for example `updates.check`.
+          schema:
+            type: string
+            maxLength: 64
+            examples: [updates.check]
+      responses:
+        "200":
+          description: Failure counts grouped by route class and code.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsFailures"
+        "400":
+          description: The reporting window or filters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `analytics.read` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The analytics service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/analytics/active:
+    get:
+      operationId: getAnalyticsActive
+      tags: [Analytics admin]
+      summary: Get daily active egress and request estimates
+      description: >-
+        Returns daily distinct egress estimates (deduplicated with a daily
+        rotating HMAC salt) together with update-check, download and security
+        request counts. Requires an admin bearer token with the
+        `analytics.read` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: Inclusive start of the reporting window.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          description: Exclusive end of the reporting window.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Daily active estimates for the reporting window.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsActive"
+        "400":
+          description: The reporting window is malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `analytics.read` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The analytics service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: >-
+        Bearer token forwarded by AxoAdmin after Cloudflare Access JWT
+        validation. The analytics service maps the principal to roles.
+  headers:
+    RequestId:
+      description: Correlation identifier echoed from the request or generated by the gateway.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    RetryAfter:
+      description: Seconds the client should wait before retrying.
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+    RetryAfterOptional:
+      description: Suggested number of seconds to wait before retrying.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      description: Machine-readable error detail shared by every service.
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: >-
+            Stable machine-readable error code (for example `not_found`,
+            `revision_conflict` or `invalid_client_context`).
+        message:
+          type: string
+          description: Human-readable explanation suitable for logs.
+        request_id:
+          type: string
+          description: Correlation identifier; equals the `X-Request-ID` response header.
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      description: Shared error envelope returned by every service.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    AnalyticsDimension:
+      type: string
+      description: Client dimension used to break down requests.
+      enum: [client_version, channel, platform, arch, package_kind, source, user_agent_class]
+    AnalyticsRouteClassSummary:
+      type: object
+      additionalProperties: false
+      description: Aggregated traffic metrics for one route class.
+      required: [route_class, requests, failures, failure_rate, bytes]
+      properties:
+        route_class:
+          type: string
+          description: Route class identifier, for example `updates.check`.
+          examples: [updates.check]
+        requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total requests in the window.
+        failures:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Requests that ended with a client or server error.
+        failure_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Fraction of requests that failed, between 0 and 1.
+        p50_ms:
+          type: number
+          minimum: 0
+          description: Median response latency in milliseconds, when available.
+        p95_ms:
+          type: number
+          minimum: 0
+          description: 95th percentile response latency in milliseconds, when available.
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total response bytes served.
+    AnalyticsChecksSummary:
+      type: object
+      additionalProperties: false
+      description: Update-check egress and consistency summary.
+      required: [total, distinct_egress_ips_daily_avg, inconsistent_requests]
+      properties:
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total update-check requests in the window.
+        distinct_egress_ips_daily_avg:
+          type: number
+          minimum: 0
+          description: Average number of distinct egress IPs per day, deduplicated with a daily rotating HMAC salt.
+        inconsistent_requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Requests whose client context was internally inconsistent.
+    AnalyticsOverview:
+      type: object
+      additionalProperties: false
+      required: [from, to, route_classes]
+      properties:
+        from:
+          type: string
+          format: date-time
+          description: Inclusive start of the reported window.
+        to:
+          type: string
+          format: date-time
+          description: Exclusive end of the reported window.
+        route_classes:
+          type: array
+          items:
+            $ref: "#/components/schemas/AnalyticsRouteClassSummary"
+        checks:
+          $ref: "#/components/schemas/AnalyticsChecksSummary"
+    AnalyticsBreakdownItem:
+      type: object
+      additionalProperties: false
+      description: Request count and share for one dimension value.
+      required: [value, requests, share]
+      properties:
+        value:
+          type: string
+          description: Dimension value, for example `1.9.4` or `windows`.
+          examples: ["1.9.4"]
+        requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Requests matching this dimension value.
+        share:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Fraction of total requests matching this dimension value, between 0 and 1.
+    AnalyticsBreakdown:
+      type: object
+      additionalProperties: false
+      required: [dimension, items]
+      properties:
+        dimension:
+          $ref: "#/components/schemas/AnalyticsDimension"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AnalyticsBreakdownItem"
+    AnalyticsFailureItem:
+      type: object
+      additionalProperties: false
+      description: Failure count for one route class and error code.
+      required: [route_class, code, count]
+      properties:
+        route_class:
+          type: string
+          description: Route class identifier.
+          examples: [updates.check]
+        code:
+          type: string
+          description: Stable error code returned to the client.
+          examples: [invalid_client_context]
+        count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of failures with this code.
+    AnalyticsFailures:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AnalyticsFailureItem"
+    AnalyticsActiveDay:
+      type: object
+      additionalProperties: false
+      description: Daily activity estimates for one UTC day.
+      required: [date, distinct_egress_ips, check_requests, download_requests, security_requests]
+      properties:
+        date:
+          type: string
+          format: date
+          description: UTC day in `YYYY-MM-DD` format.
+          examples: ["2026-12-30"]
+        distinct_egress_ips:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Distinct egress IPs seen on the day, deduplicated with the daily rotating HMAC salt.
+        check_requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Update-check requests on the day.
+        download_requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Download and resolve requests on the day.
+        security_requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Security feed requests on the day.
+    AnalyticsActive:
+      type: object
+      additionalProperties: false
+      required: [days, notes]
+      properties:
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/AnalyticsActiveDay"
+        notes:
+          type: string
+          description: Methodology notes and caveats for interpreting the estimates.

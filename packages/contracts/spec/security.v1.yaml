@@ -1,0 +1,1212 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+openapi: 3.1.0
+info:
+  title: Axolotl Cloud — Security Feed API
+  version: 0.1.0
+  description: >-
+    Signed advisory and rule feed consumed by Project-Sundial for local rule
+    evaluation, plus the RBAC-protected advisory and rule administration API.
+    Every response carries an `X-Request-ID` header and every error uses the
+    shared `ErrorEnvelope`. Admin mutations use optimistic concurrency through
+    `If-Match`.
+  license:
+    name: AGPL-3.0-or-later
+servers:
+  - url: https://api.axlmc.org
+    description: Production gateway
+tags:
+  - name: Security feed
+    description: Public signed security feed consumed by launchers.
+  - name: Security admin
+    description: RBAC-protected advisory and rule administration.
+paths:
+  /v1/security/feed:
+    get:
+      operationId: getSecurityFeed
+      tags: [Security feed]
+      summary: Fetch the signed security feed
+      description: >-
+        Returns advisories and local-evaluation rules signed with Ed25519. The
+        client context is supplied through the `X-Axl-Source` and
+        `X-Axl-Launcher-Version` headers, or through the `source` and
+        `launcher_version` query parameters as a fallback; at least one form
+        for each value is required. `signature` is an Ed25519 signature over
+        the canonical JSON serialization of this document with `signature`
+        removed, verifiable with the key identified by `key_id`.
+      parameters:
+        - name: X-Axl-Source
+          in: header
+          required: false
+          description: >-
+            How the feed was requested (for example `auto`, `manual`, `website`,
+            `mirror` or `unknown`). Required unless the `source` query parameter is supplied.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            examples: [auto]
+        - name: X-Axl-Launcher-Version
+          in: header
+          required: false
+          description: >-
+            Launcher version in SemVer format. Required unless the
+            `launcher_version` query parameter is supplied.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.10.0"]
+        - name: source
+          in: query
+          required: false
+          description: Query-parameter fallback for `X-Axl-Source`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            examples: [auto]
+        - name: launcher_version
+          in: query
+          required: false
+          description: Query-parameter fallback for `X-Axl-Launcher-Version`.
+          schema:
+            type: string
+            maxLength: 64
+            examples: ["1.10.0"]
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Previously received ETag; a matching value yields `304 Not Modified`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The signed security feed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedSecurityFeed"
+        "304":
+          description: Not modified; the supplied `If-None-Match` value matches the current ETag.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "400":
+          description: Required client context (source or launcher version) is missing or malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/security/advisories:
+    get:
+      operationId: adminListSecurityAdvisories
+      tags: [Security admin]
+      summary: List security advisories for administration
+      description: >-
+        Lists advisories in every status with cursor pagination. Requires an
+        admin bearer token with a security read or authoring role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter by advisory status.
+          schema:
+            $ref: "#/components/schemas/AdvisoryStatus"
+        - name: severity
+          in: query
+          required: false
+          description: Filter by advisory severity.
+          schema:
+            $ref: "#/components/schemas/AdvisorySeverity"
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of advisories to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque cursor returned as `next_cursor` by a previous page.
+          schema:
+            type: string
+            maxLength: 512
+      responses:
+        "200":
+          description: A page of advisories.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdvisoryPage"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: adminCreateSecurityAdvisory
+      tags: [Security admin]
+      summary: Create a security advisory
+      description: >-
+        Creates an advisory in `active` status. The server allocates the
+        advisory identifier. Requires an admin bearer token with a security
+        authoring role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdvisoryWrite"
+      responses:
+        "201":
+          description: The advisory was created.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Advisory"
+        "400":
+          description: The advisory document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: An advisory with the same identity already exists.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/security/advisories/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Advisory identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    patch:
+      operationId: adminUpdateSecurityAdvisory
+      tags: [Security admin]
+      summary: Update a security advisory
+      description: >-
+        Replaces the editable advisory document, sets status to `revised` when
+        the advisory was active, and increments the advisory revision. Requires
+        `If-Match` to match the current revision. Revoked advisories cannot be
+        edited.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/SecurityIfMatchParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdvisoryWrite"
+      responses:
+        "200":
+          description: The updated advisory.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Advisory"
+        "400":
+          description: The advisory document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No advisory exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match, or the advisory is revoked.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/security/advisories/{id}/revoke:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Advisory identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    post:
+      operationId: adminRevokeSecurityAdvisory
+      tags: [Security admin]
+      summary: Revoke a security advisory
+      description: >-
+        Marks the advisory as `revoked`, records `revoked_at` and removes its
+        rules from the public feed. Requires `If-Match` to match the current
+        revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/SecurityIfMatchParam"
+      responses:
+        "200":
+          description: The revoked advisory.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Advisory"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No advisory exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match, or the advisory is already revoked.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/security/rules:
+    get:
+      operationId: adminListSecurityRules
+      tags: [Security admin]
+      summary: List security rules for administration
+      description: >-
+        Lists security rules with cursor pagination, optionally filtered by
+        advisory. Requires an admin bearer token with a security read or
+        authoring role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: advisory_id
+          in: query
+          required: false
+          description: Only return rules belonging to this advisory.
+          schema:
+            type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of rules to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque cursor returned as `next_cursor` by a previous page.
+          schema:
+            type: string
+            maxLength: 512
+      responses:
+        "200":
+          description: A page of security rules.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecurityRulePage"
+        "400":
+          description: The query parameters are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: adminCreateSecurityRule
+      tags: [Security admin]
+      summary: Create a security rule
+      description: >-
+        Creates a rule attached to an advisory. The server allocates the rule
+        identifier. Requires an admin bearer token with a security authoring
+        role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecurityRuleWrite"
+      responses:
+        "201":
+          description: The rule was created.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecurityRule"
+        "400":
+          description: The rule document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The referenced advisory does not exist or is revoked.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/security/rules/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Security rule identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    patch:
+      operationId: adminUpdateSecurityRule
+      tags: [Security admin]
+      summary: Update a security rule
+      description: >-
+        Replaces the editable fields of a rule and increments its revision.
+        Requires `If-Match` to match the current revision.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/SecurityIfMatchParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecurityRuleWrite"
+      responses:
+        "200":
+          description: The updated rule.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecurityRule"
+        "400":
+          description: The rule document fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the required role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No rule exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: >-
+        Bearer token forwarded by AxoAdmin after Cloudflare Access JWT
+        validation. The security service maps the principal to roles.
+  parameters:
+    SecurityIfMatchParam:
+      name: If-Match
+      in: header
+      required: true
+      description: Current revision entity tag, for example `"3"`.
+      schema:
+        type: string
+        minLength: 1
+  headers:
+    RequestId:
+      description: Correlation identifier echoed from the request or generated by the gateway.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    RetryAfter:
+      description: Seconds the client should wait before retrying.
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+    RetryAfterOptional:
+      description: Suggested number of seconds to wait before retrying.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+    ETag:
+      description: Entity tag carrying the current revision. Send it back in `If-Match`.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    CacheControl:
+      description: Cache directives for the response, for example `public, max-age=60`.
+      required: false
+      schema:
+        type: string
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      description: Machine-readable error detail shared by every service.
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: >-
+            Stable machine-readable error code (for example `not_found`,
+            `revision_conflict` or `invalid_client_context`).
+        message:
+          type: string
+          description: Human-readable explanation suitable for logs.
+        request_id:
+          type: string
+          description: Correlation identifier; equals the `X-Request-ID` response header.
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      description: Shared error envelope returned by every service.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    RevisionConflictError:
+      description: >-
+        Returned when an `If-Match` precondition fails. The error code is
+        always `revision_conflict` and `details.current_revision` carries the
+        latest revision.
+      allOf:
+        - $ref: "#/components/schemas/ErrorEnvelope"
+        - type: object
+          required: [error]
+          properties:
+            error:
+              allOf:
+                - $ref: "#/components/schemas/ErrorDetail"
+                - type: object
+                  required: [code, details]
+                  properties:
+                    code:
+                      type: string
+                      enum: [revision_conflict]
+                      description: Always `revision_conflict`.
+                    details:
+                      type: object
+                      additionalProperties: false
+                      required: [current_revision]
+                      properties:
+                        current_revision:
+                          type: integer
+                          minimum: 0
+                          description: Current revision of the resource; refetch and retry.
+    RuleComponent:
+      type: string
+      description: Component a rule predicate or fix applies to.
+      enum: [minecraft, loader, mod]
+    RulePredicate:
+      type: object
+      additionalProperties: false
+      description: >-
+        Single predicate evaluated against the local instance. `mod_id` is
+        required when `component` is `mod`; `loader_type` (for example
+        `fabric`, `forge`, `neoforge` or `quilt`) is required when `component`
+        is `loader`.
+      required: [component, version_range]
+      properties:
+        component:
+          $ref: "#/components/schemas/RuleComponent"
+        loader_type:
+          type: string
+          maxLength: 32
+          description: Loader type, required when `component` is `loader`.
+          examples: [fabric]
+        mod_id:
+          type: string
+          maxLength: 128
+          description: Mod identifier, required when `component` is `mod`.
+          examples: [example-mod]
+        version_range:
+          type: string
+          maxLength: 256
+          description: SemVer range expression evaluated against the component version, for example `>=1.20.1 <1.21.0` or `^2.4.0`.
+          examples: [">=1.20.1 <1.21.0"]
+    RuleExpr:
+      description: >-
+        Recursive rule expression. Exactly one of the four variants is present
+        in each object: `all`, `any`, `not` or `predicate`.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [all]
+          properties:
+            all:
+              type: array
+              minItems: 1
+              description: Every nested expression must match.
+              items:
+                $ref: "#/components/schemas/RuleExpr"
+        - type: object
+          additionalProperties: false
+          required: [any]
+          properties:
+            any:
+              type: array
+              minItems: 1
+              description: At least one nested expression must match.
+              items:
+                $ref: "#/components/schemas/RuleExpr"
+        - type: object
+          additionalProperties: false
+          required: [not]
+          properties:
+            not:
+              $ref: "#/components/schemas/RuleExpr"
+        - type: object
+          additionalProperties: false
+          required: [predicate]
+          properties:
+            predicate:
+              $ref: "#/components/schemas/RulePredicate"
+    AdvisorySeverity:
+      type: string
+      description: Severity of an advisory.
+      enum: [low, medium, high, critical]
+    AdvisoryStatus:
+      type: string
+      description: Lifecycle status of an advisory.
+      enum: [active, revised, revoked]
+    Advisory:
+      type: object
+      additionalProperties: false
+      description: Security advisory published to launchers.
+      required:
+        [id, title, summary, severity, impact, remediation, references, published_at, status]
+      properties:
+        id:
+          type: string
+          description: Stable advisory identifier.
+        title:
+          type: string
+          description: Short advisory title.
+        summary:
+          type: string
+          description: Plain-text summary of the advisory.
+        severity:
+          $ref: "#/components/schemas/AdvisorySeverity"
+        impact:
+          type: string
+          description: Description of the impact on affected users.
+        remediation:
+          type: string
+          description: Description of the recommended remediation.
+        references:
+          type: array
+          description: Reference URLs with further information.
+          items:
+            type: string
+            format: uri
+        published_at:
+          type: string
+          format: date-time
+          description: Time the advisory was first published.
+        revised_at:
+          type: string
+          format: date-time
+          description: Time of the last revision; omitted when never revised.
+        revoked_at:
+          type: string
+          format: date-time
+          description: Time of revocation; omitted while the advisory is not revoked.
+        status:
+          $ref: "#/components/schemas/AdvisoryStatus"
+    AdvisoryWrite:
+      type: object
+      additionalProperties: false
+      description: Editable advisory document used for creation and replacement updates.
+      required: [title, summary, severity, impact, remediation, references]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Short advisory title.
+        summary:
+          type: string
+          maxLength: 2000
+          description: Plain-text summary of the advisory.
+        severity:
+          $ref: "#/components/schemas/AdvisorySeverity"
+        impact:
+          type: string
+          maxLength: 10000
+          description: Description of the impact on affected users.
+        remediation:
+          type: string
+          maxLength: 10000
+          description: Description of the recommended remediation.
+        references:
+          type: array
+          description: Reference URLs with further information.
+          items:
+            type: string
+            format: uri
+    AdvisoryPage:
+      type: object
+      additionalProperties: false
+      description: Cursor-paginated advisory list for administrators.
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Advisory"
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; null when there are no more results.
+    FixedVersion:
+      type: object
+      additionalProperties: false
+      description: A component version that resolves the issue.
+      required: [component, version]
+      properties:
+        component:
+          $ref: "#/components/schemas/RuleComponent"
+        version:
+          type: string
+          description: Fixed version in normalized SemVer format.
+          examples: ["2.4.1"]
+    DisableComponent:
+      type: object
+      additionalProperties: false
+      description: Describes which local component the user can disable with consent.
+      required: [component]
+      properties:
+        component:
+          $ref: "#/components/schemas/RuleComponent"
+        mod_id:
+          type: string
+          maxLength: 128
+          description: Mod identifier when `component` is `mod`.
+          examples: [example-mod]
+        loader_type:
+          type: string
+          maxLength: 32
+          description: Loader type when `component` is `loader`.
+          examples: [fabric]
+        hint:
+          type: string
+          maxLength: 500
+          description: Localized hint explaining the effect of disabling the component.
+    RuleRemediation:
+      type: object
+      additionalProperties: false
+      description: Remediation guidance attached to a security rule.
+      required: [message]
+      properties:
+        message:
+          type: string
+          maxLength: 2000
+          description: Localized message shown to the user.
+        fixed_versions:
+          type: array
+          description: Versions that resolve the issue.
+          items:
+            $ref: "#/components/schemas/FixedVersion"
+        disable_component:
+          $ref: "#/components/schemas/DisableComponent"
+        restore_hint:
+          type: string
+          maxLength: 500
+          description: Localized hint explaining how to restore a previously disabled component.
+        modpack_locked_hint:
+          type: string
+          maxLength: 500
+          description: Localized hint shown when the affected component is locked by a modpack.
+    SecurityRuleAction:
+      type: string
+      description: Action the launcher should take when the rule matches.
+      enum: [warn, block_install, block_launch]
+    SecurityRule:
+      type: object
+      additionalProperties: false
+      description: Rule evaluated locally by Project-Sundial against an instance.
+      required: [id, advisory_id, action, match, remediation]
+      properties:
+        id:
+          type: string
+          description: Stable rule identifier.
+        advisory_id:
+          type: string
+          description: Identifier of the advisory this rule belongs to.
+        action:
+          $ref: "#/components/schemas/SecurityRuleAction"
+        match:
+          $ref: "#/components/schemas/RuleExpr"
+        remediation:
+          $ref: "#/components/schemas/RuleRemediation"
+    SecurityRuleWrite:
+      type: object
+      additionalProperties: false
+      description: Editable rule document used for creation and replacement updates.
+      required: [advisory_id, action, match, remediation]
+      properties:
+        advisory_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Identifier of the advisory this rule belongs to.
+        action:
+          $ref: "#/components/schemas/SecurityRuleAction"
+        match:
+          $ref: "#/components/schemas/RuleExpr"
+        remediation:
+          $ref: "#/components/schemas/RuleRemediation"
+    SecurityRulePage:
+      type: object
+      additionalProperties: false
+      description: Cursor-paginated security rule list for administrators.
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecurityRule"
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; null when there are no more results.
+    SignedSecurityFeed:
+      type: object
+      additionalProperties: false
+      description: >-
+        Signed security feed. `signature` is an Ed25519 signature over the
+        canonical JSON serialization of this document with `signature` removed.
+      required: [rules_revision, issued_at, key_id, signature, advisories, rules]
+      properties:
+        rules_revision:
+          type: string
+          description: Opaque revision of the feed; changes whenever advisories or rules change.
+        issued_at:
+          type: string
+          format: date-time
+          description: Time the feed was signed.
+        key_id:
+          type: string
+          description: Identifier of the signing key.
+        signature:
+          type: string
+          description: Base64-encoded Ed25519 signature over the canonical feed without `signature`.
+        advisories:
+          type: array
+          items:
+            $ref: "#/components/schemas/Advisory"
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecurityRule"
