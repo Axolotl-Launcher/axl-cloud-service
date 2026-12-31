@@ -16,7 +16,7 @@ catalog:
   "oxfmt": ^0.85.0
   "oxlint": ^1.100.0
   "turbo": 2.11.17
-  "typescript": 6.0.3
+  "typescript": 7.1.2
 
   # service kit
   "@elysiajs/openapi": ^1.4.17
@@ -24,7 +24,7 @@ catalog:
   "zod": ^4.6.7
 
   # storage
-  "postgres": ^3.4.9
+  "postgres": ^4.4.0
 
   # contracts
   "openapi-typescript": ^7.13.0
