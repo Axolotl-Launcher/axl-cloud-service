@@ -1057,3 +1057,113 @@ func TestRunDetachedSignatureFailureFailsVersion(t *testing.T) {
 		t.Fatalf("version persisted despite signature failure: %+v err=%v", versions, err)
 	}
 }
+
+func TestRunStageCallNotBoundByPerCallTimeout(t *testing.T) {
+	payload := map[string]any{
+		"versions": []any{
+			map[string]any{
+				"version": "1.6.0", "channel": "release", "status": "published",
+				"artifacts": []any{
+					map[string]any{
+						"platform": "windows", "architecture": "x86_64", "kind": "installer",
+						"filename": "slow.exe", "size": 10, "sha256": strings.Repeat("e", 64),
+						"is_public": true,
+					},
+				},
+			},
+		},
+	}
+	legacy := newFakeLegacy(t, http.StatusOK, mustJSON(t, payload))
+	var stageCalls atomic.Int32
+	delayedAssets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stageCalls.Add(1)
+		time.Sleep(150 * time.Millisecond)
+		var req assetsclient.StageRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		type storedArtifact struct {
+			Filename     string `json:"filename"`
+			SizeBytes    int64  `json:"size_bytes"`
+			SHA256       string `json:"sha256"`
+			RelativePath string `json:"relative_path"`
+			ContentType  string `json:"content_type"`
+		}
+		resp := struct {
+			Version string           `json:"version"`
+			Stored  []storedArtifact `json:"stored"`
+		}{Version: "1.6.0"}
+		for _, a := range req.Artifacts {
+			resp.Stored = append(resp.Stored, storedArtifact{
+				Filename: a.Filename, SizeBytes: a.SizeBytes, SHA256: a.SHA256,
+				RelativePath: "1.6.0/" + a.Filename, ContentType: "application/octet-stream",
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	t.Cleanup(delayedAssets.Close)
+
+	st := store.NewMemoryStore()
+	summary, err := Run(context.Background(), Options{
+		LegacyOrigin:         legacy.server.URL,
+		AssetsInternalURL:    delayedAssets.URL,
+		InternalServiceToken: "token",
+		Timeout:              40 * time.Millisecond,
+	}, Deps{Store: st})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if summary.Imported != 1 || summary.Failed != 0 || stageCalls.Load() != 1 {
+		t.Fatalf("summary=%+v stageCalls=%d", summary, stageCalls.Load())
+	}
+	v, err := st.GetVersion(context.Background(), "1.6.0")
+	if err != nil || len(v.Artifacts) != 1 || !v.Artifacts[0].Ready {
+		t.Fatalf("version=%+v err=%v", v, err)
+	}
+}
+
+func TestRunFetchBaseSeparatesSourceURLFromDownloadURL(t *testing.T) {
+	payload := map[string]any{
+		"versions": []any{
+			map[string]any{
+				"version": "1.7.0", "channel": "release", "status": "published",
+				"artifacts": []any{
+					map[string]any{
+						"platform": "windows", "architecture": "x86_64", "kind": "installer",
+						"filename": "fetch.exe", "size": 10, "sha256": strings.Repeat("f", 64),
+						"is_public": true,
+					},
+				},
+			},
+		},
+	}
+	legacy := newFakeLegacy(t, http.StatusOK, mustJSON(t, payload))
+	assets := newFakeAssets(t, "token")
+	st := store.NewMemoryStore()
+	summary, err := Run(context.Background(), Options{
+		LegacyOrigin:         legacy.server.URL,
+		LegacyDistBase:       "https://cdn.axlmc.org/dist",
+		LegacyFetchBase:      "http://mirror.internal:18099/dist",
+		AssetsInternalURL:    assets.server.URL,
+		InternalServiceToken: "token",
+	}, Deps{Store: st})
+	if err != nil || summary.Imported != 1 || summary.Failed != 0 {
+		t.Fatalf("summary=%+v err=%v", summary, err)
+	}
+	v, err := st.GetVersion(context.Background(), "1.7.0")
+	if err != nil || len(v.Artifacts) != 1 {
+		t.Fatalf("version=%+v err=%v", v, err)
+	}
+	if got, want := v.Artifacts[0].SourceURL, "https://cdn.axlmc.org/dist/1.7.0/fetch.exe"; got != want {
+		t.Fatalf("stored SourceURL = %q, want %q", got, want)
+	}
+	recorded := assets.recorded()
+	if len(recorded) != 1 || len(recorded[0].Body.Artifacts) != 1 {
+		t.Fatalf("stage requests = %+v", recorded)
+	}
+	if got, want := recorded[0].Body.Artifacts[0].URL, "http://mirror.internal:18099/dist/1.7.0/fetch.exe"; got != want {
+		t.Fatalf("staged download URL = %q, want %q", got, want)
+	}
+}

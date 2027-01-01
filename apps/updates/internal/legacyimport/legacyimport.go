@@ -27,6 +27,10 @@ const (
 	DefaultTimeout = 30 * time.Second
 	// DefaultAssetsInternalURL is the default internal assets service origin.
 	DefaultAssetsInternalURL = "http://127.0.0.1:8083"
+	// stageCallTimeout bounds one long-running assets stage request; the assets
+	// service downloads the whole release (default per-request timeout 30m), so
+	// the short per-metadata-call timeout must not apply here.
+	stageCallTimeout = 45 * time.Minute
 )
 
 // Version result actions in the import summary.
@@ -40,8 +44,12 @@ const (
 
 // Options configures one legacy import run.
 type Options struct {
-	LegacyOrigin         string
-	LegacyDistBase       string
+	LegacyOrigin   string
+	LegacyDistBase string
+	// LegacyFetchBase optionally separates the URL prefix used to download
+	// artifacts/signatures (e.g. a loopback mirror) from the public dist base
+	// stored in artifact source_url. Empty defaults to LegacyDistBase.
+	LegacyFetchBase      string
 	AssetsInternalURL    string
 	InternalServiceToken string
 	Only                 []string
@@ -143,6 +151,10 @@ func Run(ctx context.Context, opts Options, deps Deps) (Summary, error) {
 	if distBase == "" {
 		distBase = origin + "/dist"
 	}
+	fetchBase := strings.TrimRight(strings.TrimSpace(opts.LegacyFetchBase), "/")
+	if fetchBase == "" {
+		fetchBase = distBase
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -239,7 +251,7 @@ func Run(ctx context.Context, opts Options, deps Deps) (Summary, error) {
 			continue
 		}
 		now := nowFn().UTC()
-		mapped, err := mapLegacyVersion(lv, version, distBase, now)
+		mapped, err := mapLegacyVersion(lv, version, distBase, fetchBase, now)
 		if err != nil {
 			summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: err.Error()})
 			continue
@@ -271,7 +283,7 @@ func Run(ctx context.Context, opts Options, deps Deps) (Summary, error) {
 			}
 		}
 		if !opts.SkipAssets && assets != nil {
-			staged, err := stageArtifacts(ctx, assets, mapped, timeout)
+			staged, err := stageArtifacts(ctx, assets, mapped, fetchBase)
 			if err != nil {
 				summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "assets stage failed: " + err.Error()})
 				continue
@@ -375,7 +387,7 @@ func isHTTPURL(raw string) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
-func stageArtifacts(ctx context.Context, assets *assetsclient.Client, mapped mappedVersion, timeout time.Duration) ([]domain.Artifact, error) {
+func stageArtifacts(ctx context.Context, assets *assetsclient.Client, mapped mappedVersion, fetchBase string) ([]domain.Artifact, error) {
 	artifacts := make([]domain.Artifact, len(mapped.Artifacts))
 	copy(artifacts, mapped.Artifacts)
 	req := assetsclient.StageRequest{
@@ -399,7 +411,7 @@ func stageArtifacts(ctx context.Context, assets *assetsclient.Client, mapped map
 		}
 		item := assetsclient.StageArtifact{
 			Filename:  a.Filename,
-			URL:       a.SourceURL,
+			URL:       strings.TrimRight(fetchBase, "/") + "/" + mapped.Version.Version + "/" + a.Filename,
 			SizeBytes: a.SizeBytes,
 			SHA256:    a.SHA256,
 		}
@@ -415,7 +427,7 @@ func stageArtifacts(ctx context.Context, assets *assetsclient.Client, mapped map
 	if len(req.Artifacts) == 0 {
 		return artifacts, nil
 	}
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	callCtx, cancel := context.WithTimeout(ctx, stageCallTimeout)
 	defer cancel()
 	resp, err := assets.Stage(callCtx, mapped.Version.Version, req)
 	if err != nil {

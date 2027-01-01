@@ -383,7 +383,7 @@ func mapLegacyArtifact(version string, la legacyArtifact, distBase string) (doma
 	}, nil
 }
 
-func mapLegacyVersion(lv legacyVersion, rawVersion, distBase string, now time.Time) (mappedVersion, error) {
+func mapLegacyVersion(lv legacyVersion, rawVersion, distBase, fetchBase string, now time.Time) (mappedVersion, error) {
 	version := strings.TrimSpace(rawVersion)
 	if !domain.ValidVersion(version) {
 		return mappedVersion{}, fmt.Errorf("version %q is not strict SemVer 2.0.0", version)
@@ -537,7 +537,7 @@ func mapLegacyVersion(lv legacyVersion, rawVersion, distBase string, now time.Ti
 		}
 		if a.IsPublic && sigName != "" {
 			if sig, ok := signatureArtifacts[sigName]; ok {
-				ref, err := mapLegacySignatureFile(version, sig, distBase)
+				ref, err := mapLegacySignatureFile(version, sig, fetchBase)
 				if err != nil {
 					return mappedVersion{}, fmt.Errorf("signature for artifact %d (%q): %w", i, a.Filename, err)
 				}

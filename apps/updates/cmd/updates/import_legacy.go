@@ -22,6 +22,7 @@ func runImportLegacy(args []string) int {
 
 	originDefault := strings.TrimSpace(os.Getenv("LEGACY_UPDATE_ORIGIN"))
 	distDefault := strings.TrimSpace(os.Getenv("LEGACY_DIST_BASE"))
+	fetchDefault := strings.TrimSpace(os.Getenv("LEGACY_FETCH_BASE"))
 	assetsDefault := strings.TrimSpace(os.Getenv("ASSETS_INTERNAL_URL"))
 	if assetsDefault == "" {
 		assetsDefault = defaultAssetsInternalURL
@@ -31,6 +32,7 @@ func runImportLegacy(args []string) int {
 	var (
 		legacyOrigin string
 		legacyDist   string
+		legacyFetch  string
 		assetsURL    string
 		token        string
 		only         string
@@ -39,7 +41,8 @@ func runImportLegacy(args []string) int {
 		timeout      time.Duration
 	)
 	fs.StringVar(&legacyOrigin, "legacy-origin", originDefault, "legacy update server API base URL (env LEGACY_UPDATE_ORIGIN)")
-	fs.StringVar(&legacyDist, "legacy-dist-base", distDefault, "legacy download base URL (default <legacy-origin>/dist; env LEGACY_DIST_BASE)")
+	fs.StringVar(&legacyDist, "legacy-dist-base", distDefault, "public legacy download base URL stored in source_url (default <legacy-origin>/dist; env LEGACY_DIST_BASE)")
+	fs.StringVar(&legacyFetch, "legacy-fetch-base", fetchDefault, "URL prefix used to download artifacts/signatures, e.g. a loopback mirror (default --legacy-dist-base; env LEGACY_FETCH_BASE)")
 	fs.StringVar(&assetsURL, "assets-internal-url", assetsDefault, "assets service internal base URL (env ASSETS_INTERNAL_URL)")
 	fs.StringVar(&token, "internal-service-token", tokenDefault, "internal service bearer token (env INTERNAL_SERVICE_TOKEN)")
 	fs.StringVar(&only, "only", "", "comma-separated version list to import")
