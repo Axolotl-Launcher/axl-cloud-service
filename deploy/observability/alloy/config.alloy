@@ -12,6 +12,11 @@ discovery.docker "containers" {
     name   = "status"
     values = ["running"]
   }
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=axl-cloud"]
+  }
 }
 
 discovery.relabel "containers" {
