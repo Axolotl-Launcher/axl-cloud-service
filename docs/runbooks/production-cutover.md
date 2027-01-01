@@ -113,10 +113,12 @@ and an explicit execute flag, and is idempotent/resumable.
    preview then `--execute` with `ADMIN_DATABASE_URL` pointing at the cluster
    `axoadmin` role. Verify newest rows appear in AxoAdmin `/audit-logs`.
 3. **Updates catalog/artifacts/files**:
-   - Run `updates import-legacy --legacy-origin <legacy-internal-origin>
+   - Run `updates import-legacy --legacy-origin https://update.axlmc.org
+     --legacy-dist-base https://dist.axlmc.org/dist
      --assets-internal-url http://assets:8083 --internal-service-token <token>`
      (first `--dry-run`, then real run). It imports published/revoked versions,
-     artifacts (roles/install methods/signatures), 100% Release/Beta plans per
+     artifacts (roles/install methods/signatures, associating detached `.sig`
+     files with their parent artifacts), 100% Release/Beta plans per
      platform/kind, and re-stages public files through the assets internal API
      from the legacy `/dist` URLs.
    - Verify imported versions against `/api/versions` golden snapshots, check

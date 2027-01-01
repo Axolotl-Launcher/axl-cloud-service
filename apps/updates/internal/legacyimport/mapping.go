@@ -73,10 +73,20 @@ type legacyArtifact struct {
 }
 
 type mappedVersion struct {
-	Version   domain.Version
-	Channels  []string
-	Artifacts []domain.Artifact
-	Plans     []domain.Plan
+	Version        domain.Version
+	Channels       []string
+	Artifacts      []domain.Artifact
+	Plans          []domain.Plan
+	SignatureFiles map[string]legacySignatureFile
+}
+
+// legacySignatureFile locates the detached signature file attached to a
+// public artifact so staging can store it as the artifact's companion .sig.
+type legacySignatureFile struct {
+	Filename  string
+	SourceURL string
+	SizeBytes *int64
+	SHA256    string
 }
 
 func decodeLegacyVersion(raw json.RawMessage) (legacyVersion, error) {
@@ -480,9 +490,31 @@ func mapLegacyVersion(lv legacyVersion, rawVersion, distBase string, now time.Ti
 		v.RevocationAdvisoryURL = legacyOptString(advisoryURL)
 	}
 
+	// Legacy catalogs list detached signature files as separate artifacts with
+	// kind "signature" (empty platform, is_public=false). They are not
+	// standalone artifacts in the new schema; instead they belong to the
+	// public artifact whose signature_filename references them.
+	signatureArtifacts := map[string]legacyArtifact{}
+	for _, la := range lv.Artifacts {
+		if !strings.EqualFold(strings.TrimSpace(la.Kind), "signature") {
+			continue
+		}
+		filename := strings.TrimSpace(la.Filename)
+		if filename == "" || !domain.SafeFilename(filename) {
+			continue
+		}
+		if _, exists := signatureArtifacts[filename]; !exists {
+			signatureArtifacts[filename] = la
+		}
+	}
+
 	artifacts := make([]domain.Artifact, 0, len(lv.Artifacts))
+	signatureFiles := map[string]legacySignatureFile{}
 	seenFiles := map[string]bool{}
 	for i, la := range lv.Artifacts {
+		if strings.EqualFold(strings.TrimSpace(la.Kind), "signature") {
+			continue
+		}
 		a, err := mapLegacyArtifact(version, la, distBase)
 		if err != nil {
 			name := strings.TrimSpace(la.Filename)
@@ -492,6 +524,26 @@ func mapLegacyVersion(lv legacyVersion, rawVersion, distBase string, now time.Ti
 			return mappedVersion{}, fmt.Errorf("artifact %d: duplicate filename %q", i, a.Filename)
 		}
 		seenFiles[a.Filename] = true
+		sigName := ""
+		if a.SignatureFilename != nil {
+			sigName = strings.TrimSpace(*a.SignatureFilename)
+		}
+		if sigName == "" {
+			if sig, ok := signatureArtifacts[a.Filename+".sig"]; ok {
+				sigName = strings.TrimSpace(sig.Filename)
+				name := sigName
+				a.SignatureFilename = &name
+			}
+		}
+		if a.IsPublic && sigName != "" {
+			if sig, ok := signatureArtifacts[sigName]; ok {
+				ref, err := mapLegacySignatureFile(version, sig, distBase)
+				if err != nil {
+					return mappedVersion{}, fmt.Errorf("signature for artifact %d (%q): %w", i, a.Filename, err)
+				}
+				signatureFiles[a.Filename] = ref
+			}
+		}
 		artifacts = append(artifacts, a)
 	}
 	v.Artifacts = artifacts
@@ -522,9 +574,44 @@ func mapLegacyVersion(lv legacyVersion, rawVersion, distBase string, now time.Ti
 	}
 
 	return mappedVersion{
-		Version:   v,
-		Channels:  channels,
-		Artifacts: artifacts,
-		Plans:     plans,
+		Version:        v,
+		Channels:       channels,
+		Artifacts:      artifacts,
+		Plans:          plans,
+		SignatureFiles: signatureFiles,
+	}, nil
+}
+
+func mapLegacySignatureFile(version string, la legacyArtifact, distBase string) (legacySignatureFile, error) {
+	filename := strings.TrimSpace(la.Filename)
+	if filename == "" || !domain.SafeFilename(filename) {
+		return legacySignatureFile{}, fmt.Errorf("invalid signature filename %q", la.Filename)
+	}
+	sizeValue, sizePresent, err := parseLegacySize(la.Size, "size")
+	if err != nil {
+		return legacySignatureFile{}, err
+	}
+	sizeBytesValue, sizeBytesPresent, err := parseLegacySize(la.SizeBytes, "size_bytes")
+	if err != nil {
+		return legacySignatureFile{}, err
+	}
+	var sizePtr *int64
+	switch {
+	case sizePresent:
+		v := sizeValue
+		sizePtr = &v
+	case sizeBytesPresent:
+		v := sizeBytesValue
+		sizePtr = &v
+	}
+	sha, err := parseLegacySHA256(la.SHA256)
+	if err != nil {
+		return legacySignatureFile{}, err
+	}
+	return legacySignatureFile{
+		Filename:  filename,
+		SourceURL: strings.TrimRight(distBase, "/") + "/" + version + "/" + filename,
+		SizeBytes: sizePtr,
+		SHA256:    sha,
 	}, nil
 }

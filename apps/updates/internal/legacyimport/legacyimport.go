@@ -264,6 +264,10 @@ func Run(ctx context.Context, opts Options, deps Deps) (Summary, error) {
 			continue
 		}
 
+		if err := populateSignatures(ctx, httpClient, &mapped, timeout); err != nil {
+			summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "signature fetch failed: " + err.Error()})
+			continue
+		}
 		if !opts.SkipAssets && assets != nil {
 			staged, err := stageArtifacts(ctx, assets, mapped, timeout)
 			if err != nil {

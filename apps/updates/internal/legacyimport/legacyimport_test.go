@@ -876,3 +876,162 @@ func TestRunMalformedArtifactFailsVersionOnly(t *testing.T) {
 
 func strPtrLocal(s string) *string { return &s }
 func int64PtrLocal(v int64) *int64 { return &v }
+
+func TestRunAssociatesDetachedSignatureArtifacts(t *testing.T) {
+	sigContent := "untrusted comment: detached signature\nRWQtestSignature==\n"
+	sigSumBytes := sha256.Sum256([]byte(sigContent))
+	sigSum := hex.EncodeToString(sigSumBytes[:])
+	mainSum := strings.Repeat("c", 64)
+	payload := map[string]any{
+		"versions": []any{
+			map[string]any{
+				"version": "1.4.0", "channel": "release", "status": "published",
+				"artifacts": []any{
+					map[string]any{
+						"platform": "windows", "architecture": "x86_64", "kind": "installer",
+						"filename": "Axolotl_1.4.0_x64-setup.exe", "size": 2048, "sha256": mainSum,
+						"is_public": true, "signature": nil,
+						"signature_filename": "Axolotl_1.4.0_x64-setup.exe.sig",
+					},
+					map[string]any{
+						"platform": "", "architecture": "", "kind": "signature",
+						"filename": "Axolotl_1.4.0_x64-setup.exe.sig", "size": len(sigContent),
+						"sha256": sigSum, "is_public": false, "signature": nil,
+						"signature_filename": nil,
+					},
+				},
+			},
+		},
+	}
+	var sigRequests atomic.Int32
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/versions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, mustJSON(t, payload))
+		case "/dist/1.4.0/Axolotl_1.4.0_x64-setup.exe.sig":
+			sigRequests.Add(1)
+			_, _ = io.WriteString(w, sigContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(legacy.Close)
+	assets := newFakeAssets(t, "test-token")
+	st := store.NewMemoryStore()
+	opts := Options{
+		LegacyOrigin:         legacy.URL,
+		AssetsInternalURL:    assets.server.URL,
+		InternalServiceToken: "test-token",
+		Timeout:              2 * time.Second,
+	}
+
+	summary, err := Run(context.Background(), opts, Deps{Store: st})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if summary.Imported != 1 || summary.Failed != 0 || summary.HasFailures() {
+		t.Fatalf("summary = %+v", summary)
+	}
+	v, err := st.GetVersion(context.Background(), "1.4.0")
+	if err != nil {
+		t.Fatalf("get version: %v", err)
+	}
+	if len(v.Artifacts) != 1 {
+		t.Fatalf("artifacts = %d, want 1 (signature attachment must not be a standalone artifact): %+v", len(v.Artifacts), v.Artifacts)
+	}
+	a := v.Artifacts[0]
+	if a.Filename != "Axolotl_1.4.0_x64-setup.exe" ||
+		a.SignatureFilename == nil || *a.SignatureFilename != "Axolotl_1.4.0_x64-setup.exe.sig" ||
+		a.Signature == nil || *a.Signature != sigContent {
+		t.Fatalf("artifact signature association = %+v (signature=%v)", a, a.Signature)
+	}
+	if sigRequests.Load() != 1 {
+		t.Fatalf("signature requests = %d, want 1", sigRequests.Load())
+	}
+	recorded := assets.recorded()
+	if len(recorded) != 1 || len(recorded[0].Body.Artifacts) != 1 {
+		t.Fatalf("stage requests = %+v", recorded)
+	}
+	staged := recorded[0].Body.Artifacts[0]
+	if staged.Filename != a.Filename || staged.SignatureFilename != *a.SignatureFilename || staged.Signature != sigContent {
+		t.Fatalf("staged artifact = %+v", staged)
+	}
+
+	// Idempotent rerun: existing version short-circuits before fetching the
+	// signature or staging assets again.
+	summary2, err := Run(context.Background(), opts, Deps{Store: st})
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if summary2.Failed != 0 || len(summary2.Versions) != 1 || summary2.Versions[0].Action != ResultExists {
+		t.Fatalf("rerun summary = %+v", summary2)
+	}
+	if sigRequests.Load() != 1 || len(assets.recorded()) != 1 {
+		t.Fatalf("rerun repeated side effects: signatures=%d stages=%d", sigRequests.Load(), len(assets.recorded()))
+	}
+
+	// Dry run maps the version without fetching signature files or writing.
+	assetCountBefore := len(assets.recorded())
+	dry, err := Run(context.Background(), Options{
+		LegacyOrigin: legacy.URL, AssetsInternalURL: assets.server.URL, DryRun: true,
+	}, Deps{Store: st})
+	if err != nil || dry.Failed != 0 || dry.Imported != 1 {
+		t.Fatalf("dry run summary=%+v err=%v", dry, err)
+	}
+	if sigRequests.Load() != 1 || len(assets.recorded()) != assetCountBefore {
+		t.Fatalf("dry run fetched signature or staged assets")
+	}
+}
+
+func TestRunDetachedSignatureFailureFailsVersion(t *testing.T) {
+	sigContent := "untrusted comment: detached signature\nRWQtestSignature==\n"
+	payload := map[string]any{
+		"versions": []any{
+			map[string]any{
+				"version": "1.5.0", "channel": "release", "status": "published",
+				"artifacts": []any{
+					map[string]any{
+						"platform": "windows", "architecture": "x86_64", "kind": "installer",
+						"filename": "setup-1.5.0.exe", "size": 10, "sha256": strings.Repeat("d", 64),
+						"is_public": true, "signature": nil, "signature_filename": "setup-1.5.0.exe.sig",
+					},
+					map[string]any{
+						"platform": "", "architecture": "", "kind": "signature",
+						"filename": "setup-1.5.0.exe.sig", "size": len(sigContent),
+						"sha256": strings.Repeat("0", 64), "is_public": false,
+					},
+				},
+			},
+		},
+	}
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/versions":
+			_, _ = io.WriteString(w, mustJSON(t, payload))
+		case "/dist/1.5.0/setup-1.5.0.exe.sig":
+			_, _ = io.WriteString(w, sigContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(legacy.Close)
+	assets := newFakeAssets(t, "token")
+	st := store.NewMemoryStore()
+	summary, err := Run(context.Background(), Options{
+		LegacyOrigin: legacy.URL, AssetsInternalURL: assets.server.URL, InternalServiceToken: "token",
+	}, Deps{Store: st})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if summary.Failed != 1 || summary.Imported != 0 || len(summary.Versions) != 1 ||
+		summary.Versions[0].Action != ResultFailed || !strings.Contains(summary.Versions[0].Reason, "signature fetch failed") {
+		t.Fatalf("summary = %+v", summary)
+	}
+	if len(assets.recorded()) != 0 {
+		t.Fatalf("assets staged despite signature failure: %+v", assets.recorded())
+	}
+	if versions, err := st.ListVersions(context.Background()); err != nil || len(versions) != 0 {
+		t.Fatalf("version persisted despite signature failure: %+v err=%v", versions, err)
+	}
+}

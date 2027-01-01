@@ -374,6 +374,18 @@ func stringSlicesEqualSet(a, b []string) bool {
 	return true
 }
 
+// legacySignatureMatches treats a missing incoming inline signature as
+// non-conflicting: mapping only carries inline legacy signatures, while
+// detached signature files are fetched during the first staging pass and
+// existing-version reruns skip staging/fetching entirely. SignatureFilename is
+// still compared separately.
+func legacySignatureMatches(existing, incoming *string) bool {
+	if incoming == nil {
+		return true
+	}
+	return ptrStringEqual(existing, incoming)
+}
+
 func artifactImportDiff(existing, incoming domain.Artifact) string {
 	switch {
 	case existing.Platform != incoming.Platform:
@@ -400,7 +412,7 @@ func artifactImportDiff(existing, incoming domain.Artifact) string {
 		return "roles"
 	case existing.InstallMethod != incoming.InstallMethod:
 		return "install_method"
-	case !ptrStringEqual(existing.Signature, incoming.Signature):
+	case !legacySignatureMatches(existing.Signature, incoming.Signature):
 		return "signature"
 	case !ptrStringEqual(existing.SignatureFilename, incoming.SignatureFilename):
 		return "signature_filename"
