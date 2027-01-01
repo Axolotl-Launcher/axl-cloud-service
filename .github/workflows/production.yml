@@ -52,11 +52,18 @@ jobs:
           trap 'docker logout ghcr.io >/dev/null' EXIT
           args=()
           if [[ "$DOCKERFILE" != node ]]; then args+=(--build-arg "APP=$APP"); fi
-          docker build --file "deploy/Dockerfile.$DOCKERFILE" "${args[@]}" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$image" .
-          docker push "$image"
+          docker buildx create --driver docker-container --use
+          for attempt in 1 2 3; do
+            if docker buildx build --platform linux/amd64 --push \
+              --file "deploy/Dockerfile.$DOCKERFILE" "${args[@]}" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$image" .; then
+              exit 0
+            fi
+            if [[ "$attempt" != 3 ]]; then sleep "$((attempt * 5))"; fi
+          done
+          exit 1
 
   deploy:
     name: Deploy to Rainyun
