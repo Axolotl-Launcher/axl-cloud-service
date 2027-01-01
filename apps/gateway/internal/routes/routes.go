@@ -8,6 +8,7 @@ package routes
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 )
@@ -32,6 +33,7 @@ const (
 	ClassSecurityAdmin       RouteClass = "security.admin"
 	ClassNewsPublic          RouteClass = "news.public"
 	ClassAnalyticsAdmin      RouteClass = "analytics.admin"
+	ClassAdminUI             RouteClass = "admin.ui"
 )
 
 // Upstream identifies an owning backend service.
@@ -46,7 +48,11 @@ const (
 	UpstreamSecurity      Upstream = "security"
 	UpstreamNews          Upstream = "news"
 	UpstreamAnalytics     Upstream = "analytics"
+	UpstreamAxoadmin      Upstream = "axoadmin"
 )
+
+// DefaultAdminHosts lists the hosts routed to the AxoAdmin UI by default.
+var DefaultAdminHosts = []string{"admin.axlmc.org", "admin-new.axlmc.org"}
 
 // QuotaUpdatesCheck is the rate-limit quota used by update-check traffic
 // (/v1/updates/check and /v1/updates/recheck). It is separate from the
@@ -81,13 +87,61 @@ func (f Flags) Has(flag Flags) bool {
 // Rule is one declarative routing rule. Patterns are matched against the
 // request path exactly: a "{name}" segment matches one non-empty path segment,
 // and a trailing "*" matches the remaining path (possibly empty). Rules are
-// evaluated in table order. A nil/empty Methods slice means any method.
+// evaluated in table order, except that host-scoped rules (non-empty Hosts)
+// are always evaluated before path-only rules. Hosts are matched
+// case-insensitively against the request host without port and trailing dot.
+// A nil/empty Methods slice means any method.
 type Rule struct {
 	Class    RouteClass
 	Upstream Upstream
 	Patterns []string
+	Hosts    []string
 	Methods  []string
 	Flags    Flags
+}
+
+// NormalizeHost lowercases a host value and strips an optional port and a
+// trailing dot. It returns "" for an empty host.
+func NormalizeHost(host string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	if h, port, err := net.SplitHostPort(host); err == nil && isNumericPort(port) {
+		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	}
+	host = strings.TrimRight(host, ".")
+	return strings.ToLower(host)
+}
+
+// ValidateHost reports whether raw is a usable host name (after
+// normalization).
+func ValidateHost(raw string) error {
+	h := NormalizeHost(raw)
+	if h == "" {
+		return fmt.Errorf("host must not be empty")
+	}
+	if strings.ContainsAny(h, "/?#@\\ ") {
+		return fmt.Errorf("host %q is invalid", raw)
+	}
+	if strings.Contains(h, ":") && net.ParseIP(h) == nil {
+		return fmt.Errorf("host %q is invalid", raw)
+	}
+	return nil
+}
+
+func isNumericPort(port string) bool {
+	if port == "" {
+		return false
+	}
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Outcome is the result kind of Classify.
@@ -119,143 +173,157 @@ func (r Result) Quota() string {
 	return string(r.Class)
 }
 
-var routeTable = []Rule{
-	{
-		Class:    ClassAnnouncementsPublic,
-		Upstream: UpstreamAnnouncements,
-		Patterns: []string{"/api/public/announcements", "/v1/announcements"},
-		Methods:  []string{"GET", "HEAD", "OPTIONS"},
-		Flags:    FlagCORS,
-	},
-	{
-		Class:    ClassAnnouncementsAdmin,
-		Upstream: UpstreamAnnouncements,
-		Patterns: []string{
-			"/v1/admin/announcements",
-			"/v1/admin/announcements/{id}",
-			"/v1/admin/announcements/{id}/publish",
-			"/v1/admin/announcements/{id}/withdraw",
+func buildRouteTable(adminHosts []string) []Rule {
+	hosts := append([]string(nil), adminHosts...)
+	if len(hosts) == 0 {
+		hosts = append(hosts, DefaultAdminHosts...)
+	}
+	return []Rule{
+		{
+			Class:    ClassAdminUI,
+			Upstream: UpstreamAxoadmin,
+			Hosts:    hosts,
+			Patterns: []string{"/*"},
 		},
-		Flags: FlagAdminRequired,
-	},
-	{
-		Class:    ClassUpdatesPublic,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{
-			"/api/health",
-			"/latest",
-			"/api/versions",
-			"/api/versions/{version}",
+		{
+			Class:    ClassAnnouncementsPublic,
+			Upstream: UpstreamAnnouncements,
+			Patterns: []string{"/api/public/announcements", "/v1/announcements"},
+			Methods:  []string{"GET", "HEAD", "OPTIONS"},
+			Flags:    FlagCORS,
 		},
-		Methods: []string{"GET", "HEAD"},
-	},
-	{
-		Class:    ClassUpdatesPublic,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{
-			"/api/downloads/latest",
-			"/api/downloads/{version}",
+		{
+			Class:    ClassAnnouncementsAdmin,
+			Upstream: UpstreamAnnouncements,
+			Patterns: []string{
+				"/v1/admin/announcements",
+				"/v1/admin/announcements/{id}",
+				"/v1/admin/announcements/{id}/publish",
+				"/v1/admin/announcements/{id}/withdraw",
+			},
+			Flags: FlagAdminRequired,
 		},
-		Methods: []string{"GET", "HEAD", "OPTIONS"},
-	},
-	{
-		Class:    ClassUpdatesPublic,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{"/api/downloads/*"},
-		Methods:  []string{"OPTIONS"},
-	},
-	{
-		Class:    ClassUpdatesPublic,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{"/v1/updates/check"},
-		Methods:  []string{"GET", "HEAD"},
-		Flags:    FlagUpdateCheck,
-	},
-	{
-		Class:    ClassUpdatesPublic,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{"/v1/updates/notices"},
-		Methods:  []string{"GET", "HEAD"},
-	},
-	{
-		Class:    ClassUpdatesPublic,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{"/v1/updates/recheck"},
-		Methods:  []string{"POST"},
-		Flags:    FlagUpdateCheck,
-	},
-	{
-		Class:    ClassUpdatesAdmin,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{"/api/admin/*", "/v1/admin/versions*", "/v1/admin/min-supported*"},
-		Flags:    FlagAdminRequired,
-	},
-	{
-		Class:    ClassUpdatesWebhook,
-		Upstream: UpstreamUpdates,
-		Patterns: []string{"/api/webhook/release", "/api/webhooks/github"},
-		Methods:  []string{"POST"},
-	},
-	{
-		Class:    ClassAssetsDownload,
-		Upstream: UpstreamAssets,
-		Patterns: []string{"/dist/*"},
-		Methods:  []string{"GET", "HEAD", "OPTIONS"},
-		Flags:    FlagCloudflareOnly,
-	},
-	{
-		Class:    ClassDownloadsPublic,
-		Upstream: UpstreamMirrors,
-		Patterns: []string{"/dl/*", "/v1/downloads/resolve"},
-		Methods:  []string{"GET", "HEAD"},
-	},
-	{
-		Class:    ClassMirrorsAgent,
-		Upstream: UpstreamMirrors,
-		Patterns: []string{"/v1/mirror-agent/*"},
-	},
-	{
-		Class:    ClassMirrorsAdmin,
-		Upstream: UpstreamMirrors,
-		Patterns: []string{"/v1/admin/mirrors*"},
-		Flags:    FlagAdminRequired,
-	},
-	{
-		Class:    ClassSecurityPublic,
-		Upstream: UpstreamSecurity,
-		Patterns: []string{"/v1/security/feed"},
-		Methods:  []string{"GET", "HEAD", "OPTIONS"},
-		Flags:    FlagCORS,
-	},
-	{
-		Class:    ClassSecurityAdmin,
-		Upstream: UpstreamSecurity,
-		Patterns: []string{"/v1/admin/security/*"},
-		Flags:    FlagAdminRequired,
-	},
-	{
-		Class:    ClassNewsPublic,
-		Upstream: UpstreamNews,
-		Patterns: []string{"/v1/news/*"},
-		Methods:  []string{"GET", "HEAD", "OPTIONS"},
-		Flags:    FlagCORS,
-	},
-	{
-		Class:    ClassAnalyticsAdmin,
-		Upstream: UpstreamAnalytics,
-		Patterns: []string{"/v1/admin/analytics/*"},
-		Flags:    FlagAdminRequired,
-	},
+		{
+			Class:    ClassUpdatesPublic,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{
+				"/api/health",
+				"/latest",
+				"/api/versions",
+				"/api/versions/{version}",
+			},
+			Methods: []string{"GET", "HEAD"},
+		},
+		{
+			Class:    ClassUpdatesPublic,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{
+				"/api/downloads/latest",
+				"/api/downloads/{version}",
+			},
+			Methods: []string{"GET", "HEAD", "OPTIONS"},
+		},
+		{
+			Class:    ClassUpdatesPublic,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{"/api/downloads/*"},
+			Methods:  []string{"OPTIONS"},
+		},
+		{
+			Class:    ClassUpdatesPublic,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{"/v1/updates/check"},
+			Methods:  []string{"GET", "HEAD"},
+			Flags:    FlagUpdateCheck,
+		},
+		{
+			Class:    ClassUpdatesPublic,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{"/v1/updates/notices"},
+			Methods:  []string{"GET", "HEAD"},
+		},
+		{
+			Class:    ClassUpdatesPublic,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{"/v1/updates/recheck"},
+			Methods:  []string{"POST"},
+			Flags:    FlagUpdateCheck,
+		},
+		{
+			Class:    ClassUpdatesAdmin,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{"/api/admin/*", "/v1/admin/versions*", "/v1/admin/min-supported*"},
+			Flags:    FlagAdminRequired,
+		},
+		{
+			Class:    ClassUpdatesWebhook,
+			Upstream: UpstreamUpdates,
+			Patterns: []string{"/api/webhook/release", "/api/webhooks/github"},
+			Methods:  []string{"POST"},
+		},
+		{
+			Class:    ClassAssetsDownload,
+			Upstream: UpstreamAssets,
+			Patterns: []string{"/dist/*"},
+			Methods:  []string{"GET", "HEAD", "OPTIONS"},
+			Flags:    FlagCloudflareOnly,
+		},
+		{
+			Class:    ClassDownloadsPublic,
+			Upstream: UpstreamMirrors,
+			Patterns: []string{"/dl/*", "/v1/downloads/resolve"},
+			Methods:  []string{"GET", "HEAD"},
+		},
+		{
+			Class:    ClassMirrorsAgent,
+			Upstream: UpstreamMirrors,
+			Patterns: []string{"/v1/mirror-agent/*"},
+		},
+		{
+			Class:    ClassMirrorsAdmin,
+			Upstream: UpstreamMirrors,
+			Patterns: []string{"/v1/admin/mirrors*"},
+			Flags:    FlagAdminRequired,
+		},
+		{
+			Class:    ClassSecurityPublic,
+			Upstream: UpstreamSecurity,
+			Patterns: []string{"/v1/security/feed"},
+			Methods:  []string{"GET", "HEAD", "OPTIONS"},
+			Flags:    FlagCORS,
+		},
+		{
+			Class:    ClassSecurityAdmin,
+			Upstream: UpstreamSecurity,
+			Patterns: []string{"/v1/admin/security/*"},
+			Flags:    FlagAdminRequired,
+		},
+		{
+			Class:    ClassNewsPublic,
+			Upstream: UpstreamNews,
+			Patterns: []string{"/v1/news/*"},
+			Methods:  []string{"GET", "HEAD", "OPTIONS"},
+			Flags:    FlagCORS,
+		},
+		{
+			Class:    ClassAnalyticsAdmin,
+			Upstream: UpstreamAnalytics,
+			Patterns: []string{"/v1/admin/analytics/*"},
+			Flags:    FlagAdminRequired,
+		},
+	}
 }
 
-// Rules returns a copy of the ordered declarative routing table.
+// Rules returns a copy of the ordered declarative default routing table.
 func Rules() []Rule {
-	out := make([]Rule, len(routeTable))
-	for i, rule := range routeTable {
+	table := buildRouteTable(DefaultAdminHosts)
+	out := make([]Rule, len(table))
+	for i, rule := range table {
 		out[i] = Rule{
 			Class:    rule.Class,
 			Upstream: rule.Upstream,
 			Patterns: append([]string(nil), rule.Patterns...),
+			Hosts:    append([]string(nil), rule.Hosts...),
 			Methods:  append([]string(nil), rule.Methods...),
 			Flags:    rule.Flags,
 		}
@@ -277,18 +345,35 @@ type compiledPattern struct {
 type compiledRule struct {
 	rule      Rule
 	patterns  []compiledPattern
+	hosts     map[string]struct{}
 	anyMethod bool
 	methods   map[string]struct{}
 }
 
-var compiledRules = mustCompile(routeTable)
+// Classifier is an immutable compiled routing table. Use Classify for the
+// built-in default table or NewClassifier to override the admin UI hosts.
+type Classifier struct {
+	rules []compiledRule
+}
 
-func mustCompile(rules []Rule) []compiledRule {
-	compiled, err := compile(rules)
+var defaultClassifier = mustNewClassifier(DefaultAdminHosts)
+
+func mustNewClassifier(adminHosts []string) *Classifier {
+	classifier, err := NewClassifier(adminHosts)
 	if err != nil {
 		panic("routes: invalid routing table: " + err.Error())
 	}
-	return compiled
+	return classifier
+}
+
+// NewClassifier compiles a routing table using adminHosts for the admin.ui
+// host rule. An empty adminHosts slice uses DefaultAdminHosts.
+func NewClassifier(adminHosts []string) (*Classifier, error) {
+	rules, err := compile(buildRouteTable(adminHosts))
+	if err != nil {
+		return nil, err
+	}
+	return &Classifier{rules: rules}, nil
 }
 
 func compile(rules []Rule) ([]compiledRule, error) {
@@ -304,6 +389,19 @@ func compile(rules []Rule) ([]compiledRule, error) {
 			return nil, fmt.Errorf("rule %d (%s): no patterns", i, rule.Class)
 		}
 		cr := compiledRule{rule: rule, anyMethod: len(rule.Methods) == 0}
+		if len(rule.Hosts) > 0 {
+			cr.hosts = make(map[string]struct{}, len(rule.Hosts))
+			normalized := make([]string, 0, len(rule.Hosts))
+			for _, host := range rule.Hosts {
+				if err := ValidateHost(host); err != nil {
+					return nil, fmt.Errorf("rule %d (%s): %w", i, rule.Class, err)
+				}
+				h := NormalizeHost(host)
+				cr.hosts[h] = struct{}{}
+				normalized = append(normalized, h)
+			}
+			cr.rule.Hosts = normalized
+		}
 		if !cr.anyMethod {
 			cr.methods = make(map[string]struct{}, len(rule.Methods))
 			for _, method := range rule.Methods {
@@ -416,41 +514,123 @@ func (cr compiledRule) allowsMethod(method string) bool {
 	return ok
 }
 
-// Classify matches method and path against the ordered routing table.
+func (cr compiledRule) matchesHost(host string) bool {
+	if len(cr.hosts) == 0 {
+		return false
+	}
+	normalized := NormalizeHost(host)
+	if normalized == "" {
+		return false
+	}
+	_, ok := cr.hosts[normalized]
+	return ok
+}
+
+// AllClasses returns every route class declared in the routing table in table
+// order.
+func AllClasses() []RouteClass {
+	seen := make(map[RouteClass]struct{})
+	var out []RouteClass
+	for _, rule := range buildRouteTable(DefaultAdminHosts) {
+		if _, ok := seen[rule.Class]; ok {
+			continue
+		}
+		seen[rule.Class] = struct{}{}
+		out = append(out, rule.Class)
+	}
+	return out
+}
+
+// AllUpstreams returns every upstream name declared in the routing table.
+func AllUpstreams() []Upstream {
+	seen := make(map[Upstream]struct{})
+	var out []Upstream
+	for _, rule := range buildRouteTable(DefaultAdminHosts) {
+		if _, ok := seen[rule.Upstream]; ok {
+			continue
+		}
+		seen[rule.Upstream] = struct{}{}
+		out = append(out, rule.Upstream)
+	}
+	return out
+}
+
+// ClassUpstream returns the upstream owning class.
+func ClassUpstream(class RouteClass) (Upstream, bool) {
+	for _, rule := range buildRouteTable(DefaultAdminHosts) {
+		if rule.Class == class {
+			return rule.Upstream, true
+		}
+	}
+	return "", false
+}
+
+// IsUpstream reports whether upstream is a known upstream name.
+func IsUpstream(upstream Upstream) bool {
+	for _, known := range AllUpstreams() {
+		if known == upstream {
+			return true
+		}
+	}
+	return false
+}
+
+// Classify matches method, host and path against the built-in default routing
+// table. See Classifier.Classify for the matching rules.
+func Classify(method, host, path string) Result {
+	return defaultClassifier.Classify(method, host, path)
+}
+
+// Classify matches method, host and path against the compiled routing table.
 //
-// The first rule whose pattern matches the path and whose method set allows
-// method wins. When a path matches at least one rule but no rule allows the
-// method, OutcomeMethodNotAllowed is returned with Allow containing the sorted
-// union of the declared methods across all rules matching that path. Paths
-// that match no rule (including /internal/*) yield OutcomeNotFound.
-func Classify(method, path string) Result {
+// Host-scoped rules are evaluated before path-only rules. Within each group,
+// rules are evaluated in table order; the first rule whose host (if any) and
+// pattern match and whose method set allows method wins. When a matching rule
+// does not allow the method, OutcomeMethodNotAllowed is returned with Allow
+// containing the sorted union of the declared methods across all rules
+// matching that host and path. Paths that match no rule (including
+// /internal/*) yield OutcomeNotFound.
+func (c *Classifier) Classify(method, host, path string) Result {
+	if c == nil {
+		return Result{Outcome: OutcomeNotFound}
+	}
 	var (
 		allowed  map[string]struct{}
 		allowAny bool
 		flags    Flags
 	)
-	for _, cr := range compiledRules {
-		if !cr.matchesPath(path) {
-			continue
-		}
-		if cr.allowsMethod(method) {
-			return Result{
-				Outcome:  OutcomeMatched,
-				Class:    cr.rule.Class,
-				Upstream: cr.rule.Upstream,
-				Flags:    cr.rule.Flags,
+	for pass := 0; pass < 2; pass++ {
+		hostPass := pass == 0
+		for _, cr := range c.rules {
+			isHostRule := len(cr.hosts) > 0
+			if isHostRule != hostPass {
+				continue
 			}
-		}
-		flags |= cr.rule.Flags
-		if cr.anyMethod {
-			allowAny = true
-			continue
-		}
-		if allowed == nil {
-			allowed = make(map[string]struct{}, len(cr.methods))
-		}
-		for m := range cr.methods {
-			allowed[m] = struct{}{}
+			if isHostRule && !cr.matchesHost(host) {
+				continue
+			}
+			if !cr.matchesPath(path) {
+				continue
+			}
+			if cr.allowsMethod(method) {
+				return Result{
+					Outcome:  OutcomeMatched,
+					Class:    cr.rule.Class,
+					Upstream: cr.rule.Upstream,
+					Flags:    cr.rule.Flags,
+				}
+			}
+			flags |= cr.rule.Flags
+			if cr.anyMethod {
+				allowAny = true
+				continue
+			}
+			if allowed == nil {
+				allowed = make(map[string]struct{}, len(cr.methods))
+			}
+			for m := range cr.methods {
+				allowed[m] = struct{}{}
+			}
 		}
 	}
 	if len(allowed) == 0 && !allowAny {

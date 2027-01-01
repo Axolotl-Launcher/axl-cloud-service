@@ -30,6 +30,11 @@ const (
 	envUpstreamSecurity      = "GATEWAY_UPSTREAM_SECURITY"
 	envUpstreamNews          = "GATEWAY_UPSTREAM_NEWS"
 	envUpstreamAnalytics     = "GATEWAY_UPSTREAM_ANALYTICS"
+	envUpstreamAxoadmin      = "GATEWAY_UPSTREAM_AXOADMIN"
+
+	envAdminHosts          = "GATEWAY_ADMIN_HOSTS"
+	envRoutingFile         = "GATEWAY_ROUTING_FILE"
+	envRoutingPollInterval = "GATEWAY_ROUTING_POLL_INTERVAL"
 
 	envAnalyticsInternalURL   = "ANALYTICS_INTERNAL_URL"
 	envAnalyticsQueueSize     = "GATEWAY_ANALYTICS_QUEUE_SIZE"
@@ -52,6 +57,11 @@ const (
 	defaultSecurityUpstream      = "http://127.0.0.1:8085"
 	defaultNewsUpstream          = "http://127.0.0.1:8086"
 	defaultAnalyticsUpstream     = "http://127.0.0.1:8087"
+	defaultAxoadminUpstream      = "http://127.0.0.1:3000"
+
+	// DefaultRoutingPollInterval is how often the gateway checks the routing
+	// file for changes when GATEWAY_ROUTING_FILE is set.
+	DefaultRoutingPollInterval = time.Second
 
 	// Defaults for gateway analytics event emission.
 	DefaultAnalyticsQueueSize     = 1024
@@ -140,6 +150,14 @@ type Config struct {
 	RateLimits        RateLimits
 	Proxy             ProxyConfig
 	Analytics         AnalyticsConfig
+	// AdminHosts are the request hosts routed to the admin.ui class
+	// (axoadmin upstream). Empty means routes.DefaultAdminHosts.
+	AdminHosts []string
+	// RoutingFile enables the hot-reloaded blue-green routing snapshot when
+	// non-empty. Empty uses the environment GATEWAY_UPSTREAM_* upstreams.
+	RoutingFile string
+	// RoutingPollInterval is the routing file poll period.
+	RoutingPollInterval time.Duration
 }
 
 // Upstreams holds the base URL of each owning service. An empty value
@@ -153,6 +171,7 @@ type Upstreams struct {
 	Security      string
 	News          string
 	Analytics     string
+	Axoadmin      string
 }
 
 type upstreamEntry struct {
@@ -170,6 +189,7 @@ func DefaultUpstreams() Upstreams {
 		Security:      defaultSecurityUpstream,
 		News:          defaultNewsUpstream,
 		Analytics:     defaultAnalyticsUpstream,
+		Axoadmin:      defaultAxoadminUpstream,
 	}
 }
 
@@ -182,6 +202,7 @@ func (u Upstreams) entries() []upstreamEntry {
 		{name: routes.UpstreamSecurity, url: u.Security},
 		{name: routes.UpstreamNews, url: u.News},
 		{name: routes.UpstreamAnalytics, url: u.Analytics},
+		{name: routes.UpstreamAxoadmin, url: u.Axoadmin},
 	}
 }
 
@@ -220,6 +241,7 @@ type RateLimits struct {
 	SecurityAdmin       RateLimit
 	NewsPublic          RateLimit
 	AnalyticsAdmin      RateLimit
+	AdminUI             RateLimit
 }
 
 type rateLimitEntry struct {
@@ -243,6 +265,7 @@ func rateLimitEntries() []rateLimitEntry {
 		{prefix: "GATEWAY_RATE_SECURITY_ADMIN", get: func(r *RateLimits) *RateLimit { return &r.SecurityAdmin }},
 		{prefix: "GATEWAY_RATE_NEWS_PUBLIC", get: func(r *RateLimits) *RateLimit { return &r.NewsPublic }},
 		{prefix: "GATEWAY_RATE_ANALYTICS_ADMIN", get: func(r *RateLimits) *RateLimit { return &r.AnalyticsAdmin }},
+		{prefix: "GATEWAY_RATE_ADMIN_UI", get: func(r *RateLimits) *RateLimit { return &r.AdminUI }},
 	}
 }
 
@@ -263,6 +286,7 @@ func DefaultRateLimits() RateLimits {
 		SecurityAdmin:       RateLimit{RPS: 2, Burst: 20},
 		NewsPublic:          RateLimit{RPS: 10, Burst: 60},
 		AnalyticsAdmin:      RateLimit{RPS: 2, Burst: 20},
+		AdminUI:             RateLimit{RPS: 20, Burst: 200},
 	}
 }
 
@@ -297,6 +321,8 @@ func (r RateLimits) ForQuota(quota string) (RateLimit, bool) {
 		return r.NewsPublic, true
 	case string(routes.ClassAnalyticsAdmin):
 		return r.AnalyticsAdmin, true
+	case string(routes.ClassAdminUI):
+		return r.AdminUI, true
 	default:
 		return RateLimit{}, false
 	}
@@ -318,6 +344,7 @@ func rateLimitQuotas() []string {
 		string(routes.ClassSecurityAdmin),
 		string(routes.ClassNewsPublic),
 		string(routes.ClassAnalyticsAdmin),
+		string(routes.ClassAdminUI),
 	}
 }
 
@@ -392,13 +419,15 @@ func (c ProxyConfig) Validate() error {
 // built-in defaults for every field.
 func DefaultConfig() Config {
 	return Config{
-		ServiceKit:     servicekit.DefaultConfig(DefaultServiceName),
-		Upstreams:      DefaultUpstreams(),
-		RequestTimeout: DefaultRequestTimeout,
-		CloudflareOnly: true,
-		RateLimits:     DefaultRateLimits(),
-		Proxy:          DefaultProxyConfig(),
-		Analytics:      DefaultAnalyticsConfig(),
+		ServiceKit:          servicekit.DefaultConfig(DefaultServiceName),
+		Upstreams:           DefaultUpstreams(),
+		RequestTimeout:      DefaultRequestTimeout,
+		CloudflareOnly:      true,
+		RateLimits:          DefaultRateLimits(),
+		Proxy:               DefaultProxyConfig(),
+		Analytics:           DefaultAnalyticsConfig(),
+		AdminHosts:          append([]string(nil), routes.DefaultAdminHosts...),
+		RoutingPollInterval: DefaultRoutingPollInterval,
 	}
 }
 
@@ -425,7 +454,47 @@ func (c Config) Validate() error {
 	if err := c.Analytics.Validate(); err != nil {
 		return err
 	}
+	if c.RoutingPollInterval <= 0 {
+		return fmt.Errorf("routing poll interval must be positive, got %s", c.RoutingPollInterval)
+	}
+	for _, host := range c.AdminHosts {
+		if err := validateAdminHost(host); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func validateAdminHost(raw string) error {
+	if err := routes.ValidateHost(raw); err != nil {
+		return fmt.Errorf("admin %s", err.Error())
+	}
+	return nil
+}
+
+func parseAdminHosts(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	hosts := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			return nil, fmt.Errorf("invalid admin hosts list: empty entry")
+		}
+		if err := validateAdminHost(trimmed); err != nil {
+			return nil, err
+		}
+		host := routes.NormalizeHost(trimmed)
+		if _, dup := seen[host]; dup {
+			continue
+		}
+		seen[host] = struct{}{}
+		hosts = append(hosts, host)
+	}
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("invalid admin hosts list: no hosts")
+	}
+	return hosts, nil
 }
 
 func parseUpstreamURL(name routes.Upstream, raw string) (*url.URL, error) {
@@ -573,12 +642,32 @@ func ConfigFromLookupEnv(lookup func(string) (string, bool)) (Config, error) {
 		{envUpstreamSecurity, &cfg.Upstreams.Security},
 		{envUpstreamNews, &cfg.Upstreams.News},
 		{envUpstreamAnalytics, &cfg.Upstreams.Analytics},
+		{envUpstreamAxoadmin, &cfg.Upstreams.Axoadmin},
 	}
 	for _, upstream := range upstreams {
 		if v, ok := get(upstream.key); ok {
 			// An explicitly empty value disables the upstream.
 			*upstream.setting = v
 		}
+	}
+
+	if v, ok := get(envAdminHosts); ok && v != "" {
+		hosts, hostsErr := parseAdminHosts(v)
+		if hostsErr != nil {
+			return Config{}, fmt.Errorf("gateway config: %s: %w", envAdminHosts, hostsErr)
+		}
+		cfg.AdminHosts = hosts
+	}
+	if v, ok := get(envRoutingFile); ok {
+		// An explicitly empty value disables the routing file.
+		cfg.RoutingFile = v
+	}
+	if v, ok := get(envRoutingPollInterval); ok && v != "" {
+		d, parseErr := parseTimeoutValue(v)
+		if parseErr != nil || d <= 0 {
+			return Config{}, fmt.Errorf("gateway config: %s must be a positive duration", envRoutingPollInterval)
+		}
+		cfg.RoutingPollInterval = d
 	}
 
 	if v, ok := get(envCloudflareOnly); ok && v != "" {

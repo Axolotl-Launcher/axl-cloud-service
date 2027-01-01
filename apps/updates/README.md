@@ -140,7 +140,7 @@ schema `updates`) and are embedded with `embed.FS`:
     legacy and v1 public/admin surfaces.
 - `cmd/updates/main.go` — configuration, store + migrations, assets client,
   publisher worker goroutine, servicekit server, graceful shutdown, `migrate`
-  subcommand.
+  and `import-legacy` subcommands (`cmd/updates/import_legacy.go`).
 
 ### Publisher task pipeline
 
@@ -519,6 +519,133 @@ Webhook and internal routes are documented in their sections above.
 - Analytics collection and stats APIs remain unimplemented (`501`); rate
   limiting is handled by the gateway; legacy CORS headers apply only to
   `/api/downloads/*`.
+
+## Legacy import (`import-legacy`)
+
+One-time command that imports versions, artifacts and rollout plans from the
+legacy Axolotl Update Server (`GET {legacy-origin}/api/versions`) into the
+updates PostgreSQL schema and, unless skipped, stages public artifacts through
+the assets service internal API. No new migration is required; the command
+applies the existing embedded migrations (`store.Migrate`) before connecting.
+
+```bash
+cd apps/updates
+DATABASE_URL='postgres://...' INTERNAL_SERVICE_TOKEN='...' \
+  go run ./cmd/updates import-legacy \
+  --legacy-origin https://update.axlmc.org \
+  --legacy-dist-base https://update.axlmc.org/dist \
+  --assets-internal-url http://127.0.0.1:8083 \
+  --only 1.9.4,2.0.0-beta.1 \
+  --timeout 30s
+```
+
+Flags and environment fallbacks:
+
+| Flag                       | Env fallback             | Default                 | Notes                                                                                                                               |
+| -------------------------- | ------------------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `--legacy-origin`          | `LEGACY_UPDATE_ORIGIN`   | required                | Legacy API base URL; `GET {origin}/api/versions` is fetched once.                                                                   |
+| `--legacy-dist-base`       | `LEGACY_DIST_BASE`       | `<legacy-origin>/dist`  | Base for generated artifact `source_url` values.                                                                                    |
+| `--assets-internal-url`    | `ASSETS_INTERNAL_URL`    | `http://127.0.0.1:8083` | Assets service internal origin used for `POST /internal/releases/{version}/stage`.                                                  |
+| `--internal-service-token` | `INTERNAL_SERVICE_TOKEN` | empty                   | Required for real runs unless `--skip-assets` (sent as `Authorization: Bearer`).                                                    |
+| `--only`                   |                          | all versions            | Comma-separated version list; other fetched versions are reported as `skipped` (`not_selected`); a requested missing version fails. |
+| `--dry-run`                |                          | `false`                 | Fetch and map/report planned imports without database access, migrations or assets calls; no `DATABASE_URL`/token required.         |
+| `--skip-assets`            |                          | `false`                 | Do not call the assets service; all artifacts are imported with `ready=false`.                                                      |
+| `--timeout`                |                          | `30s`                   | Timeout applied to each legacy fetch and assets stage HTTP call.                                                                    |
+
+Real (non-dry-run) runs require `DATABASE_URL` and use `store.PostgresStore`;
+`--dry-run` touches neither the database nor the assets service. HTTP/JSON
+errors fetching `/api/versions` abort before any writes. Per-version mapping,
+staging or persistence failures are recorded in the summary, leave no partial
+database write for that version, and processing continues with other versions.
+
+### Field mapping
+
+| Legacy input                                                 | Imported value / behavior                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`                                                    | Strict SemVer 2.0.0 `Version.Version`; invalid/missing fails that version.                                                                                                                                                                                                                                                                           |
+| `title`                                                      | Trimmed legacy `title`, else `Axolotl <version>`.                                                                                                                                                                                                                                                                                                    |
+| `channel`                                                    | Normalized to one of `release`/`beta`/`canary` (`stable` → `release`); empty defaults to `["release"]`; unknown channels fail that version.                                                                                                                                                                                                          |
+| `status`                                                     | `published` and `revoked` are imported. Empty/`draft`/`deleted` are skipped (`status_empty`, `status_draft`, `status_deleted`); other statuses fail.                                                                                                                                                                                                 |
+| `notes`, `release_tag`, `release_id`, `force_update`         | Copied. `release_id` accepts a JSON number or numeric string (`BIGINT` in storage); non-numeric values fail that version.                                                                                                                                                                                                                            |
+| `minimum_version`                                            | Copied only when strict SemVer, otherwise cleared.                                                                                                                                                                                                                                                                                                   |
+| `published_at`                                               | Preserved in UTC; when absent, `now` for `published` (nil for `revoked`).                                                                                                                                                                                                                                                                            |
+| `revoked_at`, `revoke_reason`/`reason`, `revocation_*`       | For `revoked`: `revoked_at` defaults to `now`; `revoke_reason` from `revoke_reason`/`reason`; revocation notice falls back to title `Axolotl <version>`, impact = reason or a generic message, remediation = a generic message. Optional `revocation_title`/`revocation_impact`/`revocation_remediation`/`revocation_advisory_url` win when present. |
+| artifact `id`                                                | Fresh `art_...` ID.                                                                                                                                                                                                                                                                                                                                  |
+| artifact `platform`                                          | Normalized to `windows`/`linux`/`darwin`; legacy `macos` → `darwin`; composite updater platforms such as `windows-x86_64` map to platform + arch hint.                                                                                                                                                                                               |
+| artifact `architecture` / `arch`                             | Normalized to `x86_64`, `aarch64` or `universal`; defaults to `x86_64` (or the updater platform arch hint). `target_platforms` copied.                                                                                                                                                                                                               |
+| artifact `kind`, `variant`, `sort_order`, `target_platforms` | Copied; empty `kind` defaults to `updater`.                                                                                                                                                                                                                                                                                                          |
+| artifact `display_name` / `label`                            | `display_name`, else `label`, else `filename`.                                                                                                                                                                                                                                                                                                       |
+| artifact `is_public`                                         | Defaults to `true` when omitted.                                                                                                                                                                                                                                                                                                                     |
+| artifact `filename`, `relative_path`                         | Filename required, safe and unique per version; `relative_path` defaults to `<version>/<filename>`.                                                                                                                                                                                                                                                  |
+| artifact `size` / `size_bytes`, `sha256`                     | `size` wins over `size_bytes`; integers ≥ 0 only. Non-empty `sha256` must be 64 hex chars (lowercased); a missing `sha256`/size may be filled from the assets stage response.                                                                                                                                                                        |
+| artifact `signature`, `signature_filename`, `content_type`   | Copied as pointers; `content_type` defaults to `application/octet-stream`.                                                                                                                                                                                                                                                                           |
+| artifact `source_url`                                        | Always `<legacy-dist-base>/<version>/<filename>`.                                                                                                                                                                                                                                                                                                    |
+| artifact `roles`                                             | `updater` → `["updater"]`; `installer` → `["full","repair"]`; `portable` → `["full"]`; other kinds → `["full"]`.                                                                                                                                                                                                                                     |
+| artifact `install_method`                                    | Valid legacy `install_method` wins; otherwise `updater` → `in_app_updater`, all other kinds → `external_installer`.                                                                                                                                                                                                                                  |
+| artifact `ready`                                             | Only public artifacts successfully staged in the assets service become `ready=true`; private artifacts, `--skip-assets`, non-http(s) URLs and unstaged artifacts stay `ready=false`.                                                                                                                                                                 |
+| rollout plans                                                | For each channel on the version and each distinct `(platform, package_kind)` over public artifacts whose `kind != "updater"`: `normal_rate_bp=10000`, `priority_rate_bp=10000`, `paused=false`, fresh 32-char salt.                                                                                                                                  |
+| audit row                                                    | `operator="legacy-import"`, `action="import_legacy"`, version, primary channel, reason `legacy import from <origin>`, `request_id="import-legacy:<timestamp>"`.                                                                                                                                                                                      |
+
+### Staging, idempotency and rollback
+
+- Before staging, the command checks existing versions by exact version and
+  SemVer core. Existing versions go straight to the store's classification
+  path without calling the assets service, so idempotent re-runs never
+  re-stage artifacts.
+- Staging sends only public artifacts whose `source_url` is `http`/`https`:
+  `POST {assets-internal-url}/internal/releases/{version}/stage` with the
+  service bearer token and `{release_tag, release_id, channels, artifacts:[{filename, url, size_bytes, sha256, signature_filename, signature}]}`.
+  Returned stored `sha256`/`size_bytes` values overwrite the mapped values
+  (filling missing legacy values) and mark those artifacts `ready=true`. A
+  staging failure records the version as `failed`, writes nothing to the
+  database for it, and leaves any already staged files as ordinary harmless
+  assets for the retry.
+- `Store.ImportLegacyVersion` performs the version, channel associations,
+  artifacts, plans and audit insert in one transaction (and seeds the standard
+  channels). It validates the SemVer core is absent before inserting. If the
+  version already exists:
+  - identical material data → `exists` (idempotent no-op; no audit/plan/asset
+    changes);
+  - existing `revoked` version and legacy `published` → `exists` with reason
+    `revoked_exists`; the version is never resurrected;
+  - different material data (status, metadata, channels, artifacts or
+    revocation fields) → `conflict` with reason and no mutation.
+    Comparison ignores staging-only fields (`artifact.id`, `artifact.ready`, and
+    a missing legacy `sha256`/`size_bytes` that staging filled) and ignores
+    timestamps for idempotency when legacy omitted them.
+- Mapping errors, stage failures, store errors and conflicts never leave a
+  partial version row. The command continues with remaining versions and exits
+  non-zero.
+
+### Output summary
+
+`import-legacy` prints one JSON object to stdout:
+
+```json
+{
+  "legacy_origin": "https://update.axlmc.org",
+  "dry_run": false,
+  "fetched": 3,
+  "imported": 1,
+  "skipped": 1,
+  "failed": 1,
+  "versions": [
+    { "version": "1.9.4", "action": "imported" },
+    { "version": "1.9.3", "action": "exists" },
+    {
+      "version": "2.0.0-beta.1",
+      "action": "conflict",
+      "reason": "existing version differs: artifacts"
+    }
+  ]
+}
+```
+
+Actions are `imported`, `exists`, `skipped`, `conflict` or `failed`
+(with optional `reason`). `imported` counts writes (or planned writes in
+`--dry-run`), `skipped` counts `skipped` + `exists`, and `failed` counts
+`failed` + `conflict`. Exit code is `0` only when there are no failed or
+conflict entries, otherwise `1`.
 
 ## Tests
 

@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# AxoAdmin Next.js standalone image. Build context is the repository root:
+#   docker build -f deploy/Dockerfile.node -t axl/axoadmin:local .
+ARG NODE_VERSION=26
+FROM node:${NODE_VERSION}-bookworm-slim AS build
+# Node 26 no longer bundles corepack; install pnpm directly.
+RUN npm install -g pnpm@12.31.0 --no-fund --no-audit
+WORKDIR /src
+COPY . .
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN pnpm install --frozen-lockfile --filter @axl-cloud/axoadmin...
+RUN pnpm --filter @axl-cloud/axoadmin build
+
+FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+# The standalone output uses the repository-relative layout:
+#   /app/apps/axoadmin/server.js
+#   /app/apps/axoadmin/.next/static
+#   /app/apps/axoadmin/public
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    NEXT_TELEMETRY_DISABLED=1
+COPY --from=build --chown=node:node /src/apps/axoadmin/.next/standalone ./
+COPY --from=build --chown=node:node /src/apps/axoadmin/.next/static ./apps/axoadmin/.next/static
+COPY --from=build --chown=node:node /src/apps/axoadmin/public ./apps/axoadmin/public
+# DB migration runner + SQL files (run before serving; see deploy/compose.yaml).
+COPY --from=build --chown=node:node /src/apps/axoadmin/scripts/migrate.mjs ./apps/axoadmin/scripts/migrate.mjs
+COPY --from=build --chown=node:node /src/apps/axoadmin/db ./apps/axoadmin/db
+USER node
+EXPOSE 3000
+CMD ["node", "apps/axoadmin/server.js"]

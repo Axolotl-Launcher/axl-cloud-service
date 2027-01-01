@@ -1,125 +1,192 @@
 <!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 
-# Production cutover and rollback runbook
+# Production cutover and blue-green runbook
 
-Status: planned procedure (not yet executed against production). Use it to
-migrate traffic from the legacy services (`Axolotl-Update-Server` on
-`update.axlmc.org` / `dist.axlmc.org`, Supabase-backed announcements behind
-AxoAdmin on `admin.axlmc.org`) to `axl-cloud-service` without breaking v1
-clients.
+Status: planned procedure (not yet executed against production). Describes how
+to replace the legacy scattered services (Axolotl-Update-Server, Vercel AxoAdmin,
+Supabase announcements/audit logs) with the cluster and how to switch or roll
+back traffic per route class.
 
-## 0. Prerequisites and inventory
+## 0. Topology and moving parts
 
-- Deploy host with Docker + Compose, `deploy/.env` filled from
+- Public hosts all reach Caddy → gateway (`:8080`):
+  - `update.axlmc.org`, `dist.axlmc.org`, `api.axlmc.org` — API route classes.
+  - `admin.axlmc.org` / `admin-new.axlmc.org` — host class `admin.ui` →
+    `axoadmin:3000` (Cloudflare Access in front; JWT validated by AxoAdmin).
+- Gateway route classes resolve through `/etc/axl-cloud/routing.json`
+  (`deploy/routing/routing.json` on the host, mounted read-only):
+  - `profiles[upstream][name] = URL` (`legacy`, `new`, reserved `blue`/`green`
+    slots).
+  - `classes[class] = profile` (omitted class defaults to `new`).
+  - Valid changes are applied atomically without restarting the gateway;
+    invalid writes are rejected by `route.mjs` before touching the file, and
+    invalid manual edits keep the last good snapshot.
+- Operator CLI: `node deploy/scripts/route.mjs` (from the repo checkout on the
+  deploy host). Gateway internal listener must be published on loopback
+  (`GATEWAY_INTERNAL_PORT`, default `9090`) for `/internal/routing`.
+
+## 1. Prerequisites
+
+- Deploy host with Docker + Compose and `deploy/.env` filled from
   `deploy/.env.example` (per-service admin tokens, `INTERNAL_SERVICE_TOKEN`,
   `GITHUB_WEBHOOK_SECRET`, signing keys, `ANALYTICS_IP_HASH_SECRET`,
-  `GRAFANA_ADMIN_PASSWORD`).
-- Cloudflare account access for `axlmc.org` DNS, proxy and WAF; origin only
-  accepts Cloudflare IP ranges (or Cloudflare Tunnel). TLS mode Full (strict).
-- AxoAdmin repository merged (announcements migrated to the announcements
-  service) and Vercel env updated (`ANNOUNCEMENTS_ORIGIN`,
-  `ANNOUNCEMENTS_ADMIN_TOKEN`; remove announcement Supabase keys after bake).
-- Secrets/values from the legacy update server: `WEBHOOK_SECRET`,
-  `DIST_ROOT`, GitHub release configuration; Supabase export or
-  `SUPABASE_URL` + service role key for the one-time announcement export.
-- Backup before any switch: `pg_dump` of the legacy update database,
-  Supabase `announcements` table export (JSON/CSV), copy of the legacy
-  `dist/` directory if needed, and the Cloudflare DNS record list.
-- Lower DNS TTLs to 60–300s at least one TTL period before switching.
-- Capture golden responses from legacy production for comparison:
-  `/latest` (header and query variants, each platform), `/api/versions`,
-  `/api/versions/{version}`, `/api/downloads/latest`, `/api/downloads/{version}`,
+  `GRAFANA_ADMIN_PASSWORD`, Cloudflare Access `CF_ACCESS_TEAM_DOMAIN` /
+  `CF_ACCESS_AUDIENCE`, legacy upstream URLs below).
+- Cloudflare: DNS + Access access; TLS Full (strict) or Cloudflare Tunnel;
+  origin firewall only accepts Cloudflare ranges/tunnel. Access application
+  for `admin.axlmc.org` and a temporary one for `admin-new.axlmc.org` with
+  the same team/audience settings.
+- **Legacy upstreams reachable by the gateway**: create internal/direct
+  origins for the old services so gateway can reach them while the public
+  DNS points at the gateway, e.g. `legacy-update.axlmc.org` (or private
+  IP:port) for the old Update Server, and an origin for the old Vercel
+  AxoAdmin if legacy announcements are routed through it. The old Update
+  Server must accept gateway requests (Cloudflare-only gate disabled or
+  gateway's source trusted).
+- Backups/exports before any switch: legacy Update Server DB + `dist/` copy,
+  Supabase `announcements` and `audit_logs` JSON exports (or service role
+  key + URL), list of Cloudflare DNS records, Vercel project/env values.
+  Lower DNS TTLs to 60–300s at least one TTL period ahead.
+- Golden responses captured from production: `/latest` (header/query
+  variants per platform), `/api/versions`, `/api/versions/{version}`,
+  `/api/downloads/latest`, `/api/downloads/{version}`,
   `/dist/{version}/{filename}` (HEAD + Range), `/api/public/announcements`.
 
-## 1. Deploy the new stack in parallel
+## 2. Deploy the cluster in parallel
 
 1. `docker compose -f deploy/compose.yaml --env-file deploy/.env up -d db`
-   and confirm `deploy/postgres/init/010-create-roles.sh` created the seven
-   roles/schemas (`announcements`, `updates`, `assets`, `mirrors`, `security`,
-   `analytics`, `news`).
-2. Build and start services (CI images or `docker compose build`), then verify
-   `/healthz` and `/readyz` for each service and that each schema has its own
-   `goose_db_version` / `schema_migrations` table.
-3. Start the observability overlay (`deploy/observability/compose.yaml`) and
-   confirm Prometheus targets are up, Loki receives container logs, and
-   Grafana shows the `Axolotl Cloud Overview` dashboard.
-4. Point DNS for the new canonical host `api.axlmc.org` at the stack through
-   Cloudflare (orange cloud) and verify through the gateway:
-   - `/v1/announcements`, `/v1/updates/check` (with full client headers),
-     `/v1/news/feed`, `/v1/security/feed`, `/v1/downloads/resolve`.
-   - `/internal/*` must return 404 through the gateway.
-5. Register a staging/real managed mirror only after the stack is healthy;
-   test the mirror-agent manifest/heartbeat/purge-ack flow.
+   and confirm roles/schemas exist (`announcements`, `updates`, `assets`,
+   `mirrors`, `security`, `analytics`, `news`, `axoadmin`).
+2. Build and start services, including `axoadmin` (Next standalone image):
+   `docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build`.
+   Run AxoAdmin's DB migration (`scripts/migrate.mjs`, table
+   `axoadmin.audit_logs`) before serving admin traffic.
+3. Start observability: `docker compose -f deploy/compose.yaml -f
+   deploy/observability/compose.yaml --env-file deploy/.env up -d --no-build`.
+   Verify Prometheus targets, Grafana dashboard and Alloy/Loki logs.
+4. Verify each service directly (container network/health endpoints), then
+   through the gateway with **routing disabled or all classes set to `new`**
+   on a staging hostname (e.g. `api-staging.axlmc.org`) before moving
+   production DNS.
 
-## 2. Put the gateway in front of the legacy services first
+## 3. Routing file and blue-green commands
 
-Deploy `gateway` with legacy upstreams still pointing at the old services
-(strangler mode), e.g. `GATEWAY_UPSTREAM_UPDATES=http://legacy-update:8082`,
-`GATEWAY_UPSTREAM_ASSETS=http://legacy-update:8082`,
-`GATEWAY_UPSTREAM_ANNOUNCEMENTS=https://admin.axlmc.org`, and new upstreams
-for the new services. Move `update.axlmc.org`, `dist.axlmc.org` and
-`api.axlmc.org` DNS to the gateway (or Cloudflare Tunnel) and confirm with
-the golden requests that every legacy response (status, headers, ETag/Vary,
-Range/302 behaviour) is unchanged. Keep the legacy services running.
+Create `deploy/routing/routing.json` from the example, then fill the legacy
+profiles with the real legacy origins:
 
-## 3. Switch route by route
+```sh
+node deploy/scripts/route.mjs init
+node deploy/scripts/route.mjs set-slot updates legacy http://legacy-update:8082
+node deploy/scripts/route.mjs set-slot assets legacy http://legacy-update:8082
+node deploy/scripts/route.mjs set-slot announcements legacy https://admin-old.axlmc.org
+node deploy/scripts/route.mjs status
+```
+
+- `route.mjs verify <class|all> <profile>` health-checks the resolved targets
+  (`/api/health` for updates/legacy, `/healthz` for new services, `/api/health`
+  for axoadmin, announcements fallbacks). Health checks run through the
+  gateway's internal `GET /internal/probe` endpoint so compose-internal target
+  names resolve from the deploy host; the CLI falls back to a direct fetch when
+  the gateway is unreachable or does not expose `/internal/probe`.
+- `route.mjs set <class|all> <profile>` verifies (unless `--no-verify`),
+  atomically bumps `revision`, appends `routing-history.jsonl`, and waits for
+  the gateway to report the new revision on `/internal/routing`.
+- Roll back a single class with `set <class> legacy`.
+- `--no-wait` skips waiting; `--no-verify` skips health checks (use only when
+  the target is known good, e.g. announcements legacy HTML host).
+- Slots: `set-slot <upstream> <blue|green> <url>` is reserved for per-release
+  blue/green slots; current cutover uses `legacy` and `new`.
+
+## 4. Migrate state into the cluster
+
+Run all migrations with the stack up; every script supports preview-by-default
+and an explicit execute flag, and is idempotent/resumable.
+
+1. **Announcements**: from `apps/axoadmin`:
+   - `node scripts/migrate-supabase-announcements.mjs --file <export>` preview,
+     then `--execute` (state file `.announcements-migration-state.json`).
+   - Verify counts, AxoAdmin list/edit/publish, legacy
+     `/api/public/announcements?version=&channel=stable` response + cache
+     headers, and the v1 launcher parser against it.
+2. **Audit logs**: `node apps/axoadmin/scripts/migrate-supabase-audit-logs.mjs`
+   preview then `--execute` with `ADMIN_DATABASE_URL` pointing at the cluster
+   `axoadmin` role. Verify newest rows appear in AxoAdmin `/audit-logs`.
+3. **Updates catalog/artifacts/files**:
+   - Run `updates import-legacy --legacy-origin <legacy-internal-origin>
+     --assets-internal-url http://assets:8083 --internal-service-token <token>`
+     (first `--dry-run`, then real run). It imports published/revoked versions,
+     artifacts (roles/install methods/signatures), 100% Release/Beta plans per
+     platform/kind, and re-stages public files through the assets internal API
+     from the legacy `/dist` URLs.
+   - Verify imported versions against `/api/versions` golden snapshots, check
+     `distdata` volume file count/checksums, `/latest` and download catalog
+     via the new service, and `/dist` HEAD/Range/302 behaviour.
+4. **Legacy analytics history**: archived with the old database backup only;
+   new analytics starts from cluster event ingestion.
+
+## 5. Blue-green switch order (legacy → new)
 
 Do one row at a time, verify, and pause before the next. Rollback for each row
-is flipping the gateway upstream back.
+is `route.mjs set <class> legacy` (or the previous profile).
 
-| Step | Route / host                                                                | Switch to                                                                                                           | Verification                                                                                                                                                                                                                                                         |
-| ---- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 3.1  | `api.axlmc.org/v1/*` (new clients)                                          | new services                                                                                                        | Project-Sundial checks, announcements, news, security feed, mirror resolve, analytics events visible in Grafana/analytics reports                                                                                                                                    |
-| 3.2  | `dist.axlmc.org/dist/*`                                                     | `assets`                                                                                                            | Golden HEAD/Range/ETag/304/302 comparisons; Cloudflare-only gate returns 403 for direct origin requests; revoked version returns 404 (note: legacy served revoked files; `ASSETS_ALLOW_REVOKED_DOWNLOADS=true` only if a temporary compatibility window is required) |
-| 3.3  | `update.axlmc.org` public (`/latest`, `/api/versions*`, `/api/downloads/*`) | `updates`                                                                                                           | Golden `/latest` matrix (headers vs query, 204, ETag/304, Vary, Windows x86_64/ARM64 rules), download catalog ordering and `include_updater`/`include_revoked` auth rules                                                                                            |
-| 3.4  | `update.axlmc.org` admin (`/api/admin/*`) via AxoAdmin                      | `updates`                                                                                                           | AxoAdmin version/revoke/force-update/delete/audit pages work; **note:** `/api/admin/stats*` returns 501 until the stats API is ported — update AxoAdmin analytics pages to the analytics service or keep that route on the legacy upstream until then                |
-| 3.5  | GitHub release webhook                                                      | `updates` (`/api/webhooks/github` with `X-Hub-Signature-256`, or legacy `/api/webhook/release` with timestamp HMAC) | Trigger a real/approved prerelease: pending version created, `assets.stage` → `artifact.verify` → `assets.prune` tasks succeed, version auto-published, `/latest` and `/dist` serve it; repeated delivery is a duplicate; revoke keeps it offline                    |
-| 3.6  | Announcements (`admin.axlmc.org` API + old client URL)                      | AxoAdmin proxy → `announcements`                                                                                    | Run `node scripts/migrate-supabase-announcements.mjs` preview, then `--execute`; compare counts; verify AxoAdmin list/edit/publish/withdraw/409 conflict and old `/api/public/announcements?version=&channel=stable` headers + response with the v1 parser           |
+| Step | Switch                                                                                                            | Verification                                                                                                                                                                                                                                                                                                                 |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5.1  | `api.axlmc.org` DNS → gateway; new clients use `/v1/*` directly to `new`                                          | Project-Sundial checks, announcements `/v1`, updates check/recheck, security feed, news, mirrors resolve                                                                                                                                                                                                                     |
+| 5.2  | `announcements.public` → `new` (if serving it from gateway; old v1 URL via AxoAdmin proxy is covered by step 5.6) | Legacy `parseAnnouncements` golden test, cache/CORS headers                                                                                                                                                                                                                                                                  |
+| 5.3  | `updates.public` → `new`                                                                                          | Golden `/latest` matrix (headers vs query, 204, ETag/304, Vary, Windows x86_64/ARM64 rules), `/api/versions*`, download catalogs (`include_updater`/`include_revoked`)                                                                                                                                                       |
+| 5.4  | `assets.download` → `new`                                                                                         | Golden HEAD/Range/ETag/304/302; Cloudflare-only gate (direct origin 403); revoked version returns 404                                                                                                                                                                                                                        |
+| 5.5  | `updates.admin` + `updates.webhook` → `new`                                                                       | AxoAdmin version/revoke/force-update/delete/audit pages through new updates (legacy `/api/admin/*`); GitHub release webhook (new `/api/webhooks/github` with `X-Hub-Signature-256`, or legacy `/api/webhook/release`) creates pending version, tasks succeed, auto-publish; duplicate delivery ignored; revoke stays offline |
+| 5.6  | AxoAdmin DNS: `admin.axlmc.org` → cluster (test first at `admin-new.axlmc.org`)                                   | Cloudflare Access login, announcements create/edit/publish/withdraw + 409 conflict, updates pages, update analytics page against new analytics API, audit log written to cluster Postgres, sponsors/telemetry proxies still work; old Vercel deployment kept for rollback                                                    |
 
-Ordering note: steps 3.5 and 3.6 can run after 3.3/3.4 are stable. Publish no
-new versions to the new service before 3.3/3.4 cut over, or record them so a
-rollback can recreate them in the legacy database.
+Notes:
 
-## 4. Post-cutover checks
+- Switch `updates.admin` only after AxoAdmin (cluster build) analytics pages
+  use the new analytics service; the legacy stats API (`/api/admin/stats*`)
+  returns 501 on the new updates service.
+- AxoAdmin DNS rollback is a Cloudflare DNS change back to the Vercel
+  deployment; keep the Vercel project and env untouched until bake completes.
+- Announcements old URL `admin.axlmc.org/api/public/announcements` is served
+  by the new cluster AxoAdmin proxy after step 5.6 (and by Vercel before it).
 
-- Run the v1 contract checks from `docs/compat/legacy-contracts.md` against
-  production through Cloudflare (public + admin).
-- Confirm Prometheus/Grafana show traffic for all route classes, rate limiting
-  works (429 only on the update-check route), and Loki shows JSON access logs.
-- Confirm analytics reports: update checks, download requests, security feed
-  requests and failures separated; raw detail access denied for admin token
-  and allowed only with `ANALYTICS_RAW_TOKEN` (or OIDC `analytics.raw`), with
-  audit rows in `analytics.raw_access_log`.
-- Backups: enable nightly `pg_dump` of `axl_cloud`, verify restore into a
-  scratch database, and keep `distdata` recoverable from GitHub releases.
-- Rotate the legacy secrets and remove old deploy keys after decommission.
+## 6. Post-cutover checks
 
-## 5. Decommission legacy services (after bake period, e.g. 1–2 weeks)
+- Run v1 contract checks from `docs/compat/legacy-contracts.md` through
+  Cloudflare for public and admin routes.
+- Confirm gateway logs/metrics show the expected `route_class` traffic,
+  `/internal/routing` revision matches `routing.json`, and Grafana shows
+  requests/latency/errors plus container logs via Loki.
+- Analytics reports separate update checks, downloads, security feed and
+  failures; raw detail access requires `ANALYTICS_RAW_TOKEN` (or OIDC
+  `analytics.raw`) and writes audit rows.
+- Backups: nightly `pg_dump` of `axl_cloud`; restore drill into a scratch DB;
+  `distdata` remains recoverable from GitHub releases.
+- Rotate legacy secrets (old webhook secret, old admin token, Supabase keys)
+  after decommission.
 
-1. Confirm legacy access logs/metrics show no production traffic (except
-   known admin pages still on old stats routes, which must be migrated first).
-2. Stop the legacy update server and remove its reverse proxy/Caddy config.
-3. Remove announcement reads/writes from Supabase; keep an export until the
-   bake period ends, then delete the Supabase `announcements` table/policies.
-4. Remove the temporary legacy gateway upstreams and `ASSETS_ALLOW_REVOKED_DOWNLOADS`
-   override if enabled.
-5. Update DNS/Cloudflare records, documentation, and AxoAdmin README to the
-   final state.
+## 7. Decommission
 
-## 6. Rollback
+1. **Vercel**: after bake (e.g. 1–2 weeks) with no rollback, delete the Vercel
+   project, its env vars, and old `admin.axlmc.org` Vercel domain config; keep
+   backups of env values.
+2. **Supabase**: after announcements/audit exports verified and bake passed,
+   drop the project; remove any remaining Supabase env/dependency references.
+3. **Legacy Update Server**: when gateway routing history and access logs show
+   no legacy hits, stop the service, remove `legacy` profile URLs from
+   `routing.json`, archive its DB + `dist/`, delete old DNS records.
+4. **Sponsors/Telemetry**: once their source is absorbed into the cluster,
+   point AxoAdmin/gateway to the new services and retire external origins.
 
-- **Route-level (preferred, seconds):** set the gateway upstream env for the
-  affected class back to the legacy origin and restart gateway. Legacy
-  services must stay running and their databases untouched until
+## 8. Rollback summary
+
+- **Per route class (seconds)**: `node deploy/scripts/route.mjs set <class>
+  legacy`; legacy services stay running and their databases untouched until
   decommission.
-- **Announcements:** AxoAdmin can be pointed back to Supabase by reverting
-  its Vercel env/deployment; announcements written only to the new service
-  after cutover must be exported (list via `/v1/admin/announcements`) and
-  re-imported into Supabase or kept as the source of truth while only the
-  public route is proxied.
-- **Updates:** versions published only in the new service after cutover are
-  not in the legacy DB; avoid publishing new versions during the rollback
-  window or recreate them through the legacy release webhook.
-- **Data safety:** never delete the legacy database, `dist/` files, or
-  Supabase export until the bake period ends and backups are verified.
+- **AxoAdmin**: revert Cloudflare DNS `admin.axlmc.org` to the Vercel
+  deployment (kept alive during bake); data written to cluster Postgres after
+  cutover remains in cluster backups.
+- **State safety**: never delete legacy DB, legacy `dist/`, Supabase exports,
+  or Vercel project before bake and verified backups. Versions/announcements
+  written only to the cluster after cutover do not exist in legacy systems;
+  avoid publishing during a planned rollback window or re-create via the
+  legacy release webhook / import.

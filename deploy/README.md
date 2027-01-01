@@ -12,10 +12,15 @@ against a live host yet; the compose file and images are the planned topology.
 - `Dockerfile.go` — multi-stage build for any Go service (`--build-arg APP=<name>`).
 - `Dockerfile.bun` — multi-stage build for Bun/Elysia services (bundles `src/index.ts`
   with Bun and copies migrations/glossary assets).
+- `Dockerfile.node` — multi-stage Next.js standalone build for `apps/axoadmin`.
 - `caddy/Caddyfile` — TLS + reverse proxy to `gateway:8080` with streaming-friendly
   settings (no compression, `flush_interval -1`). Mounted as a directory
   (`./caddy:/etc/caddy`) so it also works on Docker runtimes that reject
   single-file bind mounts.
+- `routing/routing.example.json` — blue-green routing file template (copied to
+  the gitignored `routing/routing.json` via `route.mjs init`).
+- `scripts/route.mjs` — operator CLI for blue-green routing (`init`, `status`,
+  `verify`, `set`, `set-slot`, `list`).
 - `postgres/init/010-create-roles.sh` — creates one least-privilege role and
   schema per service on first database initialization.
 - `.env.example` — required secrets and tunables; copy to `deploy/.env`.
@@ -25,8 +30,8 @@ against a live host yet; the compose file and images are the planned topology.
 ## Topology
 
 ```text
-Cloudflare (orange cloud: update./dist./api.axlmc.org)
-        │  TLS (Full strict)
+Cloudflare (orange cloud: update./dist./api./admin.axlmc.org)
+        │  TLS (Full strict) + Cloudflare Access on admin.axlmc.org
       Caddy :80/:443
         │
      gateway :8080 ──┬── announcements :8081 (Bun/Elysia)
@@ -36,20 +41,27 @@ Cloudflare (orange cloud: update./dist./api.axlmc.org)
                      ├── security      :8085
                      ├── news          :8086
                      ├── analytics     :8087
+                     ├── axoadmin      :3000 (Next.js standalone)
                      └── (news-pipeline :8088 runs independently)
       Postgres 18 (database axl_cloud, schema + role per service)
       Prometheus + Loki + Alloy + Grafana (optional overlay, internal only)
 ```
 
-All services expose `/metrics` only on their internal listener (`:9090`–`:9097`);
-Prometheus scrapes those targets. Logs are JSON lines on stdout and are shipped
-to Loki by Alloy; Grafana reads both data sources.
+Go and Bun services expose `/metrics` only on their internal listener
+(`:9090`–`:9097`); Prometheus scrapes those targets. AxoAdmin is a Next.js UI
+with no metrics listener. Logs are JSON lines on stdout and are shipped to Loki
+by Alloy; Grafana reads both data sources. The gateway also opens its internal
+listener on loopback (`GATEWAY_INTERNAL_PORT`, default `9090`) for
+`/internal/routing`, `/internal/probe` and `/metrics`.
 
-Announcement authoring lives in **AxoAdmin** (`admin.axlmc.org`, separate
-repository): its server-side routes call this stack's announcements admin API
-with a service bearer token, the operator's Access session identity and
-`If-Match` revisions; its public legacy route proxies to the announcements
-service. There is no wiki/middle-platform service in this stack.
+**AxoAdmin** (`apps/axoadmin`, host class `admin.ui` on `admin.axlmc.org` and
+`admin-new.axlmc.org`) is the in-cluster admin UI. Its server-side routes call
+the in-cluster announcements, updates and analytics APIs with per-service bearer
+tokens and store audit logs in `axoadmin.audit_logs`; public and admin requests
+stay protected by the Cloudflare Access JWT validated by AxoAdmin. Sponsors and
+telemetry proxies still point at external upstreams until those services are
+absorbed into the cluster. There is no wiki/middle-platform service in this
+stack.
 
 ## First run
 
@@ -60,13 +72,34 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 ```
 
 Migrations: Go services run embedded migrations on startup; `announcements`
-runs `src/migrate.ts` on startup. Each service uses its own database role, so
-the init script must have created the schema and granted database `CREATE`.
+runs `src/migrate.ts` on startup; the `axoadmin` container runs
+`node apps/axoadmin/scripts/migrate.mjs` before `server.js`. Each service uses
+its own database role, so the init script must have created the schema and
+granted database `CREATE`.
+
+Generate the routing file before starting the gateway (it is gitignored):
+
+```sh
+node deploy/scripts/route.mjs init
+node deploy/scripts/route.mjs status
+node deploy/scripts/route.mjs verify all new
+node deploy/scripts/route.mjs set updates.public new
+```
+
+`routing.json` maps each route class to a named profile per upstream
+(`legacy`, `new`, reserved `blue`/`green`); the gateway hot-reloads valid
+changes without restarting. Health checks probe through the gateway's internal
+`/internal/probe` endpoint so compose service names resolve from the deploy
+host. See `docs/runbooks/production-cutover.md` for the cutover and rollback
+procedure.
 
 ## Cloudflare and trusted proxies
 
-- Put `update.axlmc.org`, `dist.axlmc.org` and `api.axlmc.org` behind the
-  Cloudflare proxy (orange cloud), TLS mode Full (strict).
+- Put `update.axlmc.org`, `dist.axlmc.org`, `api.axlmc.org` and
+  `admin.axlmc.org` (plus temporary `admin-new.axlmc.org` during cutover)
+  behind the Cloudflare proxy (orange cloud), TLS mode Full (strict). Protect
+  the admin hosts with a Cloudflare Access application and configure
+  `CF_ACCESS_TEAM_DOMAIN`/`CF_ACCESS_AUDIENCE` for AxoAdmin's JWT validation.
 - The origin firewall should only accept Cloudflare IP ranges (or use a
   Cloudflare Tunnel). `GATEWAY_CLOUDFLARE_ONLY=true` and
   `ASSETS_CLOUDFLARE_ONLY=true` enforce the gate in-process as defence in
@@ -86,16 +119,19 @@ Each service receives its own admin token (`ANNOUNCEMENTS_ADMIN_TOKEN`,
 one role cannot call another service's admin API. Raw analytics request
 details require the separate `ANALYTICS_RAW_TOKEN`. Every admin mutation
 records the actor (`X-Axl-Operator`) and before/after diff in the service's
-audit log. Per-user OIDC / Cloudflare Access role mapping is a planned
-follow-up; until then AxoAdmin server-side proxies hold the per-role tokens.
+audit log. Services also accept OIDC JWTs (e.g. a Cloudflare Access
+assertion) mapped to roles via `OIDC_*` and per-service `*_OIDC_DEFAULT_ROLES`
+when configured; static per-role tokens remain supported. AxoAdmin's
+server-side proxies currently hold the per-role tokens and record admin UI
+audit rows in the cluster `axoadmin.audit_logs` table.
 
 ## Database roles
 
 `deploy/postgres/init/010-create-roles.sh` creates roles/schemas
 `announcements`, `updates`, `assets`, `mirrors`, `security`, `analytics`,
-`news`; all share the `AXL_DB_PASSWORD` secret. Each service connects with its
-own role: `postgres://<service>:<AXL_DB_PASSWORD>@db:5432/axl_cloud`. Cross-service data
-access is not granted; services talk over internal HTTP with
+`news`, `axoadmin`; all share the `AXL_DB_PASSWORD` secret. Each service
+connects with its own role: `postgres://<service>:<AXL_DB_PASSWORD>@db:5432/axl_cloud`.
+Cross-service data access is not granted; services talk over internal HTTP with
 `INTERNAL_SERVICE_TOKEN`.
 
 ## Backups

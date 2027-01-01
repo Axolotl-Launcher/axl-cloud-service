@@ -51,6 +51,7 @@ type Store interface {
 	RestoreVersion(ctx context.Context, version string, now time.Time) (domain.Version, error)
 	SetForceUpdate(ctx context.Context, version string, enabled bool, now time.Time) (domain.Version, error)
 	DeleteVersion(ctx context.Context, version string) (domain.Version, error)
+	ImportLegacyVersion(ctx context.Context, input LegacyImportInput) (ImportOutcome, error)
 
 	ListAllPlans(ctx context.Context) ([]domain.Plan, error)
 	ListPlans(ctx context.Context, version string) ([]domain.Plan, error)

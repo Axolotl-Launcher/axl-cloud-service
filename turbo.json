@@ -57,6 +57,9 @@
     "@axl-cloud/go-contracts#build": {
       "outputs": []
     },
+    "@axl-cloud/axoadmin#build": {
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
     "db:migrate": {
       "cache": false,
       "passThroughEnv": ["*"]

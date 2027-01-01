@@ -23,6 +23,9 @@ import (
 const defaultAssetsInternalURL = "http://127.0.0.1:8083"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "import-legacy" {
+		os.Exit(runImportLegacy(os.Args[2:]))
+	}
 	if err := run(); err != nil {
 		slog.Error("updates service failed", "error", err)
 		os.Exit(1)

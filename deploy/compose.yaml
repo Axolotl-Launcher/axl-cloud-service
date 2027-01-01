@@ -84,11 +84,20 @@ services:
       GATEWAY_UPSTREAM_SECURITY: http://security:8085
       GATEWAY_UPSTREAM_NEWS: http://news:8086
       GATEWAY_UPSTREAM_ANALYTICS: http://analytics:8087
+      GATEWAY_UPSTREAM_AXOADMIN: http://axoadmin:3000
+      # Hot-reloaded blue-green routing file (legacy/new profiles, slot names).
+      GATEWAY_ROUTING_FILE: /etc/axl-cloud/routing.json
+      GATEWAY_ROUTING_POLL_INTERVAL: ${GATEWAY_ROUTING_POLL_INTERVAL:-1s}
       GATEWAY_CLOUDFLARE_ONLY: ${GATEWAY_CLOUDFLARE_ONLY:-true}
       GATEWAY_REQUEST_TIMEOUT: ${GATEWAY_REQUEST_TIMEOUT:-15s}
       ANALYTICS_INTERNAL_URL: http://analytics:8087
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set INTERNAL_SERVICE_TOKEN}
-    depends_on: [announcements, updates, assets, mirrors, security, news, analytics]
+    volumes:
+      - ./routing:/etc/axl-cloud:ro
+    ports:
+      # Internal listener: /metrics and /internal/routing for deploy/scripts/route.mjs.
+      - "127.0.0.1:${GATEWAY_INTERNAL_PORT:-9090}:9090"
+    depends_on: [announcements, updates, assets, mirrors, security, news, analytics, axoadmin]
 
   announcements:
     <<: *go-service
@@ -288,6 +297,58 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  axoadmin:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.node
+    image: ${AXL_REGISTRY:-axl}/axoadmin:${AXL_TAG:-local}
+    # Apply axoadmin schema migrations (idempotent, advisory-locked) then serve.
+    command:
+      ["sh", "-c", "node apps/axoadmin/scripts/migrate.mjs && exec node apps/axoadmin/server.js"]
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      NEXT_TELEMETRY_DISABLED: "1"
+      ADMIN_DATABASE_URL: postgres://axoadmin:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
+      # Cloudflare Access JWT validation (admin.axlmc.org application).
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUDIENCE: ${CF_ACCESS_AUDIENCE:-}
+      AXOADMIN_MOCK_AUTH: ${AXOADMIN_MOCK_AUTH:-false}
+      ANNOUNCEMENTS_ORIGIN: http://announcements:8081
+      ANNOUNCEMENTS_ADMIN_TOKEN: ${ANNOUNCEMENTS_ADMIN_TOKEN:?set ANNOUNCEMENTS_ADMIN_TOKEN}
+      UPDATE_SERVER_ORIGIN: http://updates:8082
+      UPDATE_SERVER_ADMIN_TOKEN: ${UPDATES_ADMIN_TOKEN:?set UPDATES_ADMIN_TOKEN}
+      ANALYTICS_ORIGIN: http://analytics:8087
+      ANALYTICS_ADMIN_TOKEN: ${ANALYTICS_ADMIN_TOKEN:?set ANALYTICS_ADMIN_TOKEN}
+      # External upstreams kept until sponsors/telemetry are absorbed into the cluster.
+      SPONSOR_GATEWAY_ORIGIN: ${SPONSOR_GATEWAY_ORIGIN:-}
+      SPONSOR_GATEWAY_ADMIN_TOKEN: ${SPONSOR_GATEWAY_ADMIN_TOKEN:-}
+      SPONSOR_GATEWAY_DIRECT_ORIGIN: ${SPONSOR_GATEWAY_DIRECT_ORIGIN:-}
+      TELEMETRY_ADMIN_ORIGIN: ${TELEMETRY_ADMIN_ORIGIN:-}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+    depends_on:
+      db:
+        condition: service_healthy
+      announcements:
+        condition: service_started
+      updates:
+        condition: service_started
+      analytics:
+        condition: service_started
 
   news-pipeline:
     <<: *go-service

@@ -103,14 +103,16 @@ func WithRateLimitClock(now func() time.Time) Option {
 }
 
 type proxyEntry struct {
-	target *url.URL
-	proxy  *httputil.ReverseProxy
+	target    *url.URL
+	proxy     *httputil.ReverseProxy
+	transport *http.Transport // owned transport for routing-snapshot proxies
 }
 
 // App is the gateway request handler.
 type App struct {
 	cfg               Config
 	logger            *slog.Logger
+	classifier        *routes.Classifier
 	proxies           map[routes.Upstream]*proxyEntry
 	generalTransport  *http.Transport
 	assetsTransport   *http.Transport
@@ -119,6 +121,20 @@ type App struct {
 	cloudflareGuarded echo.HandlerFunc
 	analytics         *analyticsEmitter
 	closeOnce         sync.Once
+
+	routingMetrics      *routingMetrics
+	routingEnabled      bool
+	routingPath         string
+	routingPollInterval time.Duration
+	routingMu           sync.RWMutex
+	routingSnapshot     *routingSnapshot
+	routingLastError    string
+	routingPollMu       sync.Mutex
+	routingPollKind     uint8
+	routingPollHash     [32]byte
+	routingPollErr      string
+	routingCancel       context.CancelFunc
+	routingDone         chan struct{}
 }
 
 // New validates cfg, applies opts and builds the per-upstream reverse proxies
@@ -155,9 +171,15 @@ func New(cfg Config, opts ...Option) (*App, error) {
 		logger = slog.Default()
 	}
 
+	classifier, err := routes.NewClassifier(cfg.AdminHosts)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: classifier: %w", err)
+	}
+
 	a := &App{
 		cfg:               cfg,
 		logger:            logger,
+		classifier:        classifier,
 		proxies:           make(map[routes.Upstream]*proxyEntry),
 		rateLimitDisabled: cfg.RateLimitDisabled,
 		rateLimited:       make(map[string]echo.HandlerFunc),
@@ -241,6 +263,19 @@ func New(cfg Config, opts ...Option) (*App, error) {
 		}
 	}
 
+	if err := a.initRouting(); err != nil {
+		if a.analytics != nil {
+			a.analytics.close()
+		}
+		if a.generalTransport != nil {
+			a.generalTransport.CloseIdleConnections()
+		}
+		if a.assetsTransport != nil {
+			a.assetsTransport.CloseIdleConnections()
+		}
+		return nil, err
+	}
+
 	return a, nil
 }
 
@@ -260,7 +295,7 @@ func (a *App) Mount(e *echo.Echo) error {
 }
 
 // CloseIdleConnections closes idle connections held by the upstream
-// transports.
+// transports, including transports owned by the active routing snapshot.
 func (a *App) CloseIdleConnections() {
 	if a == nil {
 		return
@@ -271,6 +306,7 @@ func (a *App) CloseIdleConnections() {
 	if a.assetsTransport != nil {
 		a.assetsTransport.CloseIdleConnections()
 	}
+	a.closeRoutingIdleConnections()
 }
 
 // Close stops the analytics worker, flushes pending events with the configured
@@ -282,6 +318,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closeOnce.Do(func() {
+		a.stopRoutingPoller()
 		if a.analytics != nil {
 			a.analytics.close()
 		}
@@ -308,9 +345,24 @@ func (a *App) FlushAnalytics(ctx context.Context) error {
 	return a.analytics.flush(ctx)
 }
 
-// RouteClassResolver derives the gateway route class from the request path and
-// method for servicekit access logs and metrics.
+// RouteClassResolver derives the gateway route class from the request method,
+// host and path for servicekit access logs and metrics using the default
+// classifier. App.RouteClassResolver uses the app-specific admin hosts.
 func RouteClassResolver(c *echo.Context) string {
+	return routeClassResolver(c, routes.Classify)
+}
+
+// RouteClassResolver derives the gateway route class using the app's
+// configured admin hosts.
+func (a *App) RouteClassResolver(c *echo.Context) string {
+	classify := routes.Classify
+	if a != nil && a.classifier != nil {
+		classify = a.classifier.Classify
+	}
+	return routeClassResolver(c, classify)
+}
+
+func routeClassResolver(c *echo.Context, classify func(method, host, path string) routes.Result) string {
 	if c == nil {
 		return ""
 	}
@@ -318,11 +370,21 @@ func RouteClassResolver(c *echo.Context) string {
 	if req == nil || req.URL == nil {
 		return ""
 	}
-	result := routes.Classify(req.Method, req.URL.Path)
+	result := classify(req.Method, req.Host, req.URL.Path)
 	if result.Outcome != routes.OutcomeMatched {
 		return ""
 	}
 	return string(result.Class)
+}
+
+func (a *App) classify(req *http.Request) routes.Result {
+	if req == nil || req.URL == nil {
+		return routes.Result{Outcome: routes.OutcomeNotFound}
+	}
+	if a == nil || a.classifier == nil {
+		return routes.Classify(req.Method, req.Host, req.URL.Path)
+	}
+	return a.classifier.Classify(req.Method, req.Host, req.URL.Path)
 }
 
 // Handle classifies the request, applies the per-class request timeout and
@@ -342,7 +404,7 @@ func (a *App) handleWithAnalytics(c *echo.Context) error {
 	req := c.Request()
 	var result routes.Result
 	if req != nil && req.URL != nil {
-		result = routes.Classify(req.Method, req.URL.Path)
+		result = a.classify(req)
 	}
 	event := buildAnalyticsEvent(c, req, result, start)
 
@@ -372,7 +434,7 @@ func (a *App) handle(c *echo.Context) error {
 		return servicekit.NotFound("not_found", "route not found")
 	}
 
-	result := routes.Classify(req.Method, req.URL.Path)
+	result := a.classify(req)
 	streaming := result.Outcome == routes.OutcomeMatched && isStreamingClass(result.Class)
 	if !streaming {
 		ctx, cancel := context.WithTimeout(req.Context(), a.cfg.RequestTimeout)
@@ -449,7 +511,7 @@ func (a *App) afterRateLimit(c *echo.Context) error {
 		}
 	}
 
-	entry := a.proxies[result.Upstream]
+	entry := a.resolveProxy(result)
 	if entry == nil || entry.proxy == nil || entry.target == nil {
 		return servicekit.ServiceUnavailable("upstream_unconfigured", "upstream is not configured")
 	}
@@ -471,7 +533,7 @@ func routeResult(c *echo.Context) routes.Result {
 	if req == nil || req.URL == nil {
 		return routes.Result{Outcome: routes.OutcomeNotFound}
 	}
-	return routes.Classify(req.Method, req.URL.Path)
+	return routes.Classify(req.Method, req.Host, req.URL.Path)
 }
 
 func hasBearerAuthorization(header string) bool {

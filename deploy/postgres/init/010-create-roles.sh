@@ -8,7 +8,7 @@ set -eu
 
 : "${AXL_DB_PASSWORD:?AXL_DB_PASSWORD is required}"
 
-for service in announcements updates assets mirrors security analytics news; do
+for service in announcements updates assets mirrors security analytics news axoadmin; do
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
 DO \$\$
 BEGIN

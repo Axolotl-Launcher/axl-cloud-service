@@ -214,7 +214,7 @@ func TestClassifyMatched(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := Classify(tc.method, tc.path)
+			got := Classify(tc.method, "", tc.path)
 			if got.Outcome != OutcomeMatched {
 				t.Fatalf("Classify(%s, %s).Outcome = %v, want matched", tc.method, tc.path, got.Outcome)
 			}
@@ -268,7 +268,7 @@ func TestClassifyNotFound(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			for _, method := range []string{"GET", "POST", "OPTIONS"} {
-				got := Classify(method, path)
+				got := Classify(method, "", path)
 				if got.Outcome != OutcomeNotFound {
 					t.Errorf("Classify(%s, %q) = %+v, want not found", method, path, got)
 				}
@@ -349,7 +349,7 @@ func TestClassifyMethodNotAllowed(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := Classify(tc.method, tc.path)
+			got := Classify(tc.method, "", tc.path)
 			if got.Outcome != OutcomeMethodNotAllowed {
 				t.Fatalf("Classify(%s, %q).Outcome = %v, want method not allowed", tc.method, tc.path, got.Outcome)
 			}
@@ -368,7 +368,7 @@ func TestClassifyMethodNotAllowed(t *testing.T) {
 
 func TestAllowIsSortedUnion(t *testing.T) {
 	t.Parallel()
-	got := Classify("POST", "/v1/news/feed")
+	got := Classify("POST", "", "/v1/news/feed")
 	if got.Outcome != OutcomeMethodNotAllowed {
 		t.Fatalf("Outcome = %v, want method not allowed", got.Outcome)
 	}
@@ -386,9 +386,19 @@ func TestRulesCopyAndCoverage(t *testing.T) {
 		t.Fatal("Rules() returned no rules")
 	}
 	// Mutating the returned copy must not affect the compiled table.
-	original := rules[0].Patterns[0]
-	rules[0].Patterns[0] = "/mutated"
-	if got := Classify("GET", original); got.Outcome != OutcomeMatched {
+	var newsRule *Rule
+	for i := range rules {
+		if rules[i].Class == ClassNewsPublic {
+			newsRule = &rules[i]
+			break
+		}
+	}
+	if newsRule == nil {
+		t.Fatal("Rules() is missing the news.public rule")
+	}
+	original := newsRule.Patterns[0]
+	newsRule.Patterns[0] = "/mutated"
+	if got := Classify("GET", "", original); got.Outcome != OutcomeMatched {
 		t.Fatalf("mutating Rules() result changed compiled table: %+v", got)
 	}
 
@@ -421,6 +431,7 @@ func TestRulesCopyAndCoverage(t *testing.T) {
 		ClassSecurityAdmin,
 		ClassNewsPublic,
 		ClassAnalyticsAdmin,
+		ClassAdminUI,
 	}
 	for _, class := range allClasses {
 		if !seenClasses[class] {
@@ -435,11 +446,163 @@ func TestRulesCopyAndCoverage(t *testing.T) {
 		UpstreamSecurity,
 		UpstreamNews,
 		UpstreamAnalytics,
+		UpstreamAxoadmin,
 	}
 	for _, upstream := range allUpstreams {
 		if !seenUpstreams[upstream] {
 			t.Errorf("upstream %s is missing from the route table", upstream)
 		}
+	}
+}
+
+func TestNormalizeHost(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"ADMIN.AXLMC.ORG":              "admin.axlmc.org",
+		"admin.axlmc.org:443":          "admin.axlmc.org",
+		"admin.axlmc.org.":             "admin.axlmc.org",
+		"admin.axlmc.org.:8443":        "admin.axlmc.org",
+		"  Admin-New.Axlmc.Org:8080  ": "admin-new.axlmc.org",
+		"":                             "",
+		"   ":                          "",
+		"[2001:db8::1]:8080":           "2001:db8::1",
+	}
+	for input, want := range cases {
+		if got := NormalizeHost(input); got != want {
+			t.Errorf("NormalizeHost(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestClassifyAdminUIHostPrecedence(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		method   string
+		host     string
+		path     string
+		class    RouteClass
+		upstream Upstream
+		flags    Flags
+	}{
+		{
+			name: "admin host wins over updates admin path", method: "POST", host: "admin.axlmc.org", path: "/api/admin/updates/foo",
+			class: ClassAdminUI, upstream: UpstreamAxoadmin,
+		},
+		{
+			name: "api host keeps updates admin", method: "POST", host: "api.axlmc.org", path: "/api/admin/updates/foo",
+			class: ClassUpdatesAdmin, upstream: UpstreamUpdates, flags: FlagAdminRequired,
+		},
+		{
+			name: "admin-new host public announcements path", method: "GET", host: "admin-new.axlmc.org", path: "/api/public/announcements",
+			class: ClassAdminUI, upstream: UpstreamAxoadmin,
+		},
+		{
+			name: "admin host any method and path", method: "DELETE", host: "admin.axlmc.org", path: "/internal/metrics",
+			class: ClassAdminUI, upstream: UpstreamAxoadmin,
+		},
+		{
+			name: "admin host with uppercase port and trailing dot", method: "OPTIONS", host: "ADMIN.AXLMC.ORG.:8443", path: "/latest",
+			class: ClassAdminUI, upstream: UpstreamAxoadmin,
+		},
+		{
+			name: "non-admin host keeps path rules", method: "GET", host: "api.axlmc.org", path: "/api/public/announcements",
+			class: ClassAnnouncementsPublic, upstream: UpstreamAnnouncements, flags: FlagCORS,
+		},
+		{
+			name: "suffix lookalike host is not admin", method: "GET", host: "notadmin.axlmc.org", path: "/latest",
+			class: ClassUpdatesPublic, upstream: UpstreamUpdates,
+		},
+		{
+			name: "empty host keeps path rules", method: "GET", host: "", path: "/v1/security/feed",
+			class: ClassSecurityPublic, upstream: UpstreamSecurity, flags: FlagCORS,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := Classify(tc.method, tc.host, tc.path)
+			if got.Outcome != OutcomeMatched {
+				t.Fatalf("Classify(%s, %q, %s).Outcome = %v, want matched", tc.method, tc.host, tc.path, got.Outcome)
+			}
+			if got.Class != tc.class {
+				t.Errorf("Class = %q, want %q", got.Class, tc.class)
+			}
+			if got.Upstream != tc.upstream {
+				t.Errorf("Upstream = %q, want %q", got.Upstream, tc.upstream)
+			}
+			if got.Flags != tc.flags {
+				t.Errorf("Flags = %v, want %v", got.Flags, tc.flags)
+			}
+		})
+	}
+}
+
+func TestClassifyAdminUIQuotaAndHostOverride(t *testing.T) {
+	t.Parallel()
+
+	got := Classify("POST", "admin.axlmc.org", "/api/admin/updates/foo")
+	if got.Quota() != string(ClassAdminUI) {
+		t.Errorf("Quota = %q, want %q", got.Quota(), string(ClassAdminUI))
+	}
+	if got.Quota() == string(ClassUpdatesAdmin) {
+		t.Errorf("Quota unexpectedly equals updates.admin")
+	}
+	upstream, ok := ClassUpstream(ClassAdminUI)
+	if !ok || upstream != UpstreamAxoadmin {
+		t.Errorf("ClassUpstream(admin.ui) = %q, %v; want axoadmin, true", upstream, ok)
+	}
+
+	classifier, err := NewClassifier([]string{"Ops.Example.com:443", "ops.example.com."})
+	if err != nil {
+		t.Fatalf("NewClassifier: %v", err)
+	}
+	custom := classifier.Classify("GET", "ops.example.com", "/latest")
+	if custom.Class != ClassAdminUI || custom.Upstream != UpstreamAxoadmin {
+		t.Errorf("custom admin host = %+v, want admin.ui/axoadmin", custom)
+	}
+	// The default hosts no longer match when overridden.
+	defaultHost := classifier.Classify("GET", "admin.axlmc.org", "/latest")
+	if defaultHost.Class != ClassUpdatesPublic {
+		t.Errorf("overridden default host class = %q, want updates.public", defaultHost.Class)
+	}
+	if _, err := NewClassifier([]string{""}); err == nil {
+		t.Error("NewClassifier with empty host succeeded, want error")
+	}
+}
+
+func TestAllClassesAndUpstreams(t *testing.T) {
+	t.Parallel()
+
+	classes := AllClasses()
+	if len(classes) != 14 {
+		t.Errorf("AllClasses() returned %d classes, want 14: %v", len(classes), classes)
+	}
+	hasAdminUI := false
+	for _, class := range classes {
+		if class == ClassAdminUI {
+			hasAdminUI = true
+		}
+		if _, ok := ClassUpstream(class); !ok {
+			t.Errorf("ClassUpstream(%q) not found", class)
+		}
+	}
+	if !hasAdminUI {
+		t.Error("AllClasses() is missing admin.ui")
+	}
+	upstreams := AllUpstreams()
+	if len(upstreams) != 8 {
+		t.Errorf("AllUpstreams() returned %d upstreams, want 8: %v", len(upstreams), upstreams)
+	}
+	if !IsUpstream(UpstreamAxoadmin) {
+		t.Error("IsUpstream(axoadmin) = false, want true")
+	}
+	if IsUpstream("sponsors") {
+		t.Error("IsUpstream(sponsors) = true, want false")
 	}
 }
 
@@ -477,6 +640,7 @@ func TestCompileRejectsInvalidRules(t *testing.T) {
 		{name: "wildcard not trailing", mutate: func(r *Rule) { r.Patterns = []string{"/v1/*/feed"} }},
 		{name: "parameter with wildcard", mutate: func(r *Rule) { r.Patterns = []string{"/v1/{id}*"} }},
 		{name: "malformed parameter", mutate: func(r *Rule) { r.Patterns = []string{"/v1/{id"} }},
+		{name: "invalid host", mutate: func(r *Rule) { r.Hosts = []string{"/bad"} }},
 		{name: "empty parameter", mutate: func(r *Rule) { r.Patterns = []string{"/v1/{}"} }},
 	}
 

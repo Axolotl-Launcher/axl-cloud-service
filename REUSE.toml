@@ -6,6 +6,11 @@
 version = 1
 
 [[annotations]]
+path = ["apps/axoadmin/**"]
+SPDX-FileCopyrightText = "2026 Axolotl Team"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+[[annotations]]
 path = [
   "README.md",
   "LICENSE",
@@ -20,6 +25,7 @@ path = [
   "**/node_modules/**",
   "**/.turbo/**",
   "**/dist/**",
+  "**/.next/**",
   ".gitignore",
   ".gitattributes",
   ".editorconfig",

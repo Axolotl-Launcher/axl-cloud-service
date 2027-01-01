@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+out/
+tsconfig.tsbuildinfo
+next-env.d.ts
+.announcements-migration-state.json
+.audit-migration-state.json

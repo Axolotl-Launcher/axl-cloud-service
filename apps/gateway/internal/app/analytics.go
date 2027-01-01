@@ -506,7 +506,8 @@ func analyticsRouteClass(result routes.Result, path string) string {
 		routes.ClassUpdatesAdmin,
 		routes.ClassMirrorsAdmin,
 		routes.ClassSecurityAdmin,
-		routes.ClassAnalyticsAdmin:
+		routes.ClassAnalyticsAdmin,
+		routes.ClassAdminUI:
 		return "admin"
 	case routes.ClassUpdatesWebhook:
 		return "webhook"

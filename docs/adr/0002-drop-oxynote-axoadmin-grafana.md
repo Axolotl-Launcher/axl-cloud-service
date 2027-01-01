@@ -6,6 +6,7 @@
 - Status: accepted
 - Date: 2027-01-01
 - Supersedes: ADR 0001 decision 6 (Oxynote middle platform)
+- Amended by: ADR 0003 (AxoAdmin moved into `apps/axoadmin`; blue-green gateway routing)
 
 ## Context
 

@@ -401,6 +401,143 @@ func TestConfigValidateRejectsBadProxyAndLimits(t *testing.T) {
 	}
 }
 
+func TestConfigAdminUIRoutingDefaults(t *testing.T) {
+	t.Parallel()
+
+	cfg := DefaultConfig()
+	if cfg.Upstreams.Axoadmin != baseAxoadminTestURL {
+		t.Errorf("Axoadmin default = %q, want %q", cfg.Upstreams.Axoadmin, baseAxoadminTestURL)
+	}
+	if len(cfg.AdminHosts) != 2 || cfg.AdminHosts[0] != "admin.axlmc.org" || cfg.AdminHosts[1] != "admin-new.axlmc.org" {
+		t.Errorf("AdminHosts = %v, want default admin hosts", cfg.AdminHosts)
+	}
+	if cfg.RoutingFile != "" {
+		t.Errorf("RoutingFile = %q, want empty default", cfg.RoutingFile)
+	}
+	if cfg.RoutingPollInterval != time.Second {
+		t.Errorf("RoutingPollInterval = %s, want 1s", cfg.RoutingPollInterval)
+	}
+	if cfg.RateLimits.AdminUI != (RateLimit{RPS: 20, Burst: 200}) {
+		t.Errorf("AdminUI rate limit = %+v, want 20/200", cfg.RateLimits.AdminUI)
+	}
+	defaults, err := ConfigFromLookupEnv(mapLookup(map[string]string{}))
+	if err != nil {
+		t.Fatalf("ConfigFromLookupEnv: %v", err)
+	}
+	if defaults.Upstreams.Axoadmin != baseAxoadminTestURL {
+		t.Errorf("env default Axoadmin = %q", defaults.Upstreams.Axoadmin)
+	}
+	if len(defaults.AdminHosts) != 2 || defaults.RoutingFile != "" || defaults.RoutingPollInterval != time.Second {
+		t.Errorf("env routing defaults = hosts:%v file:%q poll:%s", defaults.AdminHosts, defaults.RoutingFile, defaults.RoutingPollInterval)
+	}
+}
+
+const baseAxoadminTestURL = "http://127.0.0.1:3000"
+
+func TestConfigAdminHostsAndRoutingEnvOverrides(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := ConfigFromLookupEnv(mapLookup(map[string]string{
+		"GATEWAY_UPSTREAM_AXOADMIN":      "http://axo.internal:3000",
+		"GATEWAY_ADMIN_HOSTS":            " Admin.Example.com:443, ops.example.com. , admin.example.com ",
+		"GATEWAY_ROUTING_FILE":           " /etc/axl-cloud/routing.json ",
+		"GATEWAY_ROUTING_POLL_INTERVAL":  "250ms",
+		"GATEWAY_RATE_ADMIN_UI_RPS":      "5.5",
+		"GATEWAY_RATE_ADMIN_UI_BURST":    "42",
+		"GATEWAY_UPSTREAM_ANNOUNCEMENTS": "http://announcements.internal:8081",
+		"GATEWAY_CLOUDFLARE_ONLY":        "false",
+		"GATEWAY_RATE_LIMIT_DISABLED":    "no",
+		"GATEWAY_REQUEST_TIMEOUT":        "2s",
+		"INTERNAL_ADDR":                  ":19090",
+		"GATEWAY_UPSTREAM_SECURITY":      "",
+		"GATEWAY_UPSTREAM_MIRRORS":       "http://mirrors.internal:8084",
+	}))
+	if err != nil {
+		t.Fatalf("ConfigFromLookupEnv: %v", err)
+	}
+	if cfg.Upstreams.Axoadmin != "http://axo.internal:3000" {
+		t.Errorf("Axoadmin = %q", cfg.Upstreams.Axoadmin)
+	}
+	wantHosts := []string{"admin.example.com", "ops.example.com"}
+	if len(cfg.AdminHosts) != len(wantHosts) {
+		t.Fatalf("AdminHosts = %v, want %v", cfg.AdminHosts, wantHosts)
+	}
+	for i, want := range wantHosts {
+		if cfg.AdminHosts[i] != want {
+			t.Errorf("AdminHosts[%d] = %q, want %q", i, cfg.AdminHosts[i], want)
+		}
+	}
+	if cfg.RoutingFile != "/etc/axl-cloud/routing.json" {
+		t.Errorf("RoutingFile = %q", cfg.RoutingFile)
+	}
+	if cfg.RoutingPollInterval != 250*time.Millisecond {
+		t.Errorf("RoutingPollInterval = %s", cfg.RoutingPollInterval)
+	}
+	if cfg.RateLimits.AdminUI != (RateLimit{RPS: 5.5, Burst: 42}) {
+		t.Errorf("AdminUI rate limit = %+v", cfg.RateLimits.AdminUI)
+	}
+
+	t.Run("explicit empty disables", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := ConfigFromLookupEnv(mapLookup(map[string]string{
+			"GATEWAY_ROUTING_FILE":      "",
+			"GATEWAY_UPSTREAM_AXOADMIN": "",
+		}))
+		if err != nil {
+			t.Fatalf("ConfigFromLookupEnv: %v", err)
+		}
+		if cfg.RoutingFile != "" {
+			t.Errorf("RoutingFile = %q, want disabled", cfg.RoutingFile)
+		}
+		if cfg.Upstreams.Axoadmin != "" {
+			t.Errorf("Axoadmin = %q, want disabled", cfg.Upstreams.Axoadmin)
+		}
+		if len(cfg.AdminHosts) != 2 {
+			t.Errorf("AdminHosts = %v, want defaults after empty explicit value", cfg.AdminHosts)
+		}
+	})
+}
+
+func TestConfigAdminHostsAndRoutingEnvErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "empty admin host entry", env: map[string]string{"GATEWAY_ADMIN_HOSTS": "admin.example.com,,ops.example.com"}},
+		{name: "trailing comma admin hosts", env: map[string]string{"GATEWAY_ADMIN_HOSTS": "admin.example.com,"}},
+		{name: "admin host with scheme", env: map[string]string{"GATEWAY_ADMIN_HOSTS": "http://admin.example.com"}},
+		{name: "admin host with slash", env: map[string]string{"GATEWAY_ADMIN_HOSTS": "admin.example.com/path"}},
+		{name: "routing poll zero", env: map[string]string{"GATEWAY_ROUTING_POLL_INTERVAL": "0s"}},
+		{name: "routing poll negative", env: map[string]string{"GATEWAY_ROUTING_POLL_INTERVAL": "-1s"}},
+		{name: "routing poll invalid", env: map[string]string{"GATEWAY_ROUTING_POLL_INTERVAL": "often"}},
+		{name: "admin ui rate zero", env: map[string]string{"GATEWAY_RATE_ADMIN_UI_RPS": "0"}},
+		{name: "admin ui burst zero", env: map[string]string{"GATEWAY_RATE_ADMIN_UI_BURST": "0"}},
+		{name: "axoadmin upstream with credentials", env: map[string]string{"GATEWAY_UPSTREAM_AXOADMIN": "http://user:{{PASSWORD_k7e2x1qu}}@127.0.0.1:3000"}},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := ConfigFromLookupEnv(mapLookup(tc.env)); err == nil {
+				t.Fatalf("ConfigFromLookupEnv(%v) succeeded, want error", tc.env)
+			}
+		})
+	}
+
+	cfg := DefaultConfig()
+	cfg.RoutingPollInterval = 0
+	if err := cfg.Validate(); err == nil {
+		t.Error("Validate with zero RoutingPollInterval succeeded")
+	}
+	cfg = DefaultConfig()
+	cfg.AdminHosts = []string{"/bad"}
+	if err := cfg.Validate(); err == nil {
+		t.Error("Validate with invalid AdminHosts succeeded")
+	}
+}
+
 func TestNewRejectsInvalidConfigAndOptions(t *testing.T) {
 	t.Parallel()
 	cfg := DefaultConfig()

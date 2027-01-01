@@ -4,7 +4,8 @@
 
 - 许可证：[AGPL-3.0-or-later](LICENSE)
 - 语言分工：**Bun + Elysia** 负责控制面（公告、新闻翻译管线），**Go + Echo** 负责数据面（网关、更新、分发、镜像、安全清单、统计、新闻只读分发）。
-- 内容编辑：公告由 **AxoAdmin 公告页**（Next.js，服务端代理到本仓 `announcements` 管理 API）编辑与发布。
+- 内容编辑：公告、更新管理与统计由集群内的 **AxoAdmin**（`apps/axoadmin`，Next.js）提供，不再依赖 Vercel/Supabase。
+- 蓝绿切换：gateway 通过热加载的 `deploy/routing/routing.json` 按路由类在 `legacy`（旧服务）与 `new`（集群服务）间切换并逐类回滚（`deploy/scripts/route.mjs`）。
 - 观测：Prometheus + Loki + Alloy + **Grafana**（`deploy/observability/`）。
 
 ## 仓库结构
@@ -19,14 +20,15 @@ apps/                     可部署服务（每个目录带 package.json 供 tur
   analytics/              Go + Echo    访问事件、汇总报表、留存
   news/                   Go + Echo    Minecraft News 译文只读分发
   announcements/          Bun + Elysia 公告管理与公开 API（兼容旧客户端）
+  axoadmin/               Next.js      集群内管理后台（公告/更新/统计/审计）
   news-pipeline/          Bun + Elysia 抓取 → 机翻 → 校验 → 发布
 packages/
   contracts/              OpenAPI 3.1 + JSON Schema 源与生成物
   ts/service-kit/         Elysia 共享基架
   go/servicekit/          Echo 共享基架
   go/contracts/           OpenAPI 生成的 Go 类型
-deploy/                   生产 compose、Dockerfile 与 Grafana/Prometheus/Loki 观测配置
-docs/                     架构、ADR、契约、兼容说明与规划归档
+deploy/                   生产 compose、Dockerfile、路由切换脚本与观测配置
+docs/                     架构/ADR、契约、兼容说明、切换 runbook 与规划归档
 scripts/                  仓库检查与契约脚本
 ```
 

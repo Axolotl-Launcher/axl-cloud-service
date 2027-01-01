@@ -27,3 +27,15 @@ data/
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+
+# Next.js (apps/axoadmin)
+.next/
+apps/axoadmin/next-env.d.ts
+
+# Generated blue-green routing state
+deploy/routing/routing.json
+deploy/routing/routing-history.jsonl
+
+# One-time migration state
+.announcements-migration-state.json
+.audit-migration-state.json

@@ -29,6 +29,8 @@ const exemptExact = new Set([
 
 function isExempt(path) {
   if (exemptExact.has(path)) return true;
+  // AxoAdmin was imported as a whole; its licensing is covered by REUSE.toml.
+  if (path.startsWith("apps/axoadmin/")) return true;
   if (path.endsWith(".json") || path.endsWith(".jsonc")) return true;
   if (path.startsWith("LICENSES/")) return true;
   if (path.endsWith("go.sum") || path.endsWith("go.work.sum")) return true;

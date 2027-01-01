@@ -1,0 +1,64 @@
+{
+  "revision": 1,
+  "profiles": {
+    "updates": {
+      "legacy": "http://legacy-update:8082",
+      "new": "http://updates:8082",
+      "blue": "http://updates-blue:8082",
+      "green": "http://updates-green:8082"
+    },
+    "assets": {
+      "legacy": "http://legacy-update:8082",
+      "new": "http://assets:8083",
+      "blue": "http://assets-blue:8083",
+      "green": "http://assets-green:8083"
+    },
+    "announcements": {
+      "legacy": "https://admin-old.axlmc.org",
+      "new": "http://announcements:8081",
+      "blue": "http://announcements-blue:8081",
+      "green": "http://announcements-green:8081"
+    },
+    "mirrors": {
+      "new": "http://mirrors:8084",
+      "blue": "http://mirrors-blue:8084",
+      "green": "http://mirrors-green:8084"
+    },
+    "security": {
+      "new": "http://security:8085",
+      "blue": "http://security-blue:8085",
+      "green": "http://security-green:8085"
+    },
+    "news": {
+      "new": "http://news:8086",
+      "blue": "http://news-blue:8086",
+      "green": "http://news-green:8086"
+    },
+    "analytics": {
+      "new": "http://analytics:8087",
+      "blue": "http://analytics-blue:8087",
+      "green": "http://analytics-green:8087"
+    },
+    "axoadmin": {
+      "new": "http://axoadmin:3000",
+      "blue": "http://axoadmin-blue:3000",
+      "green": "http://axoadmin-green:3000"
+    }
+  },
+  "classes": {
+    "updates.public": "new",
+    "updates.admin": "new",
+    "updates.webhook": "new",
+    "assets.download": "new",
+    "announcements.public": "new",
+    "announcements.admin": "new",
+    "downloads.public": "new",
+    "mirrors.agent": "new",
+    "mirrors.admin": "new",
+    "security.public": "new",
+    "security.admin": "new",
+    "news.public": "new",
+    "analytics.admin": "new",
+    "admin.ui": "new"
+  }
+}
