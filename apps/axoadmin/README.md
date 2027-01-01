@@ -94,6 +94,11 @@ summary cards, client-dimension breakdowns (`client_version`, `channel`,
 counts and daily distinct egress IP / request activity. The old Update Server
 `/stats*` endpoints are no longer proxied by `lib/api/update-server.ts`.
 
+The dashboard uses the Analytics overview for request and traffic totals.
+`GET /api/admin/cluster/targets` requires an Access session and reads only job
+names and scrape health from the configured server-side `PROMETHEUS_ORIGIN`.
+The observability Compose overlay sets it to the internal Prometheus listener.
+
 ## One-time Supabase migrations
 
 Supabase is no longer used at runtime; the legacy `supabase/` folder and

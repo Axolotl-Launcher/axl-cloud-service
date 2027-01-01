@@ -11,6 +11,10 @@
 #   docker compose -f deploy/compose.yaml -f deploy/observability/compose.yaml up -d
 
 services:
+  axoadmin:
+    environment:
+      PROMETHEUS_ORIGIN: http://prometheus:9090
+
   prometheus:
     image: prom/prometheus:v3
     restart: unless-stopped

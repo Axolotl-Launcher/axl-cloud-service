@@ -11,6 +11,7 @@ import {
   CardAction,
 } from "@/components/ui/card";
 import { StatCard } from "@/components/dashboard/stat-card";
+import { ClusterOverview } from "@/components/dashboard/cluster-overview";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { AdminError, AdminLoading } from "@/components/dashboard/admin-state";
 import { useAdminData } from "@/lib/api/use-admin-data";
@@ -67,10 +68,9 @@ export default function Home() {
 
   return (
     <div className="grid gap-4">
-      <PageHeader
-        title="工作台"
-        description="遥测数据优先，快速掌握产品使用情况、公告与赞助权益。"
-      />
+      <PageHeader title="工作台" description="查看集群流量、服务状态、遥测与赞助权益。" />
+
+      <ClusterOverview />
 
       {telemetry.data && (
         <div className="grid gap-4 lg:grid-cols-3">
