@@ -643,6 +643,15 @@ func rewriteProxyRequest(target *url.URL) func(*httputil.ProxyRequest) {
 		// restore the inbound raw query verbatim.
 		pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 		pr.SetXForwarded()
+		// Rewrite strips inbound forwarding headers before this callback, so
+		// SetXForwarded would only see the direct peer. Forward the resolved
+		// client IP instead so downstream gates (e.g. assets' Cloudflare-only
+		// check behind this trusted gateway hop) see the real origin.
+		if state, ok := pr.In.Context().Value(proxyStateKey{}).(*proxyRequestState); ok && state != nil && state.c != nil {
+			if ip := strings.TrimSpace(servicekit.RealIP(state.c)); ip != "" {
+				pr.Out.Header.Set("X-Forwarded-For", ip)
+			}
+		}
 		if state, ok := pr.In.Context().Value(proxyStateKey{}).(*proxyRequestState); ok && state.requestID != "" {
 			pr.Out.Header.Set(servicekit.HeaderRequestID, state.requestID)
 		}

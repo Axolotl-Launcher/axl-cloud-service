@@ -1474,3 +1474,44 @@ func TestAccessLogRouteClass(t *testing.T) {
 		t.Fatalf("access log entry for /v1/news/feed not found in %s", logBuf.String())
 	}
 }
+
+func TestProxyForwardsResolvedClientIP(t *testing.T) {
+	t.Parallel()
+
+	gotXFF := make(chan string, 2)
+	upstream := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		gotXFF <- r.Header.Get("X-Forwarded-For")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	h := newHarness(t, harnessOptions{
+		mutate: func(cfg *Config) {
+			cfg.CloudflareOnly = false
+			cfg.Upstreams.News = upstream.URL
+		},
+	})
+
+	// A trusted proxy hop (loopback) resolves the client from XFF; the
+	// upstream must receive that resolved Cloudflare edge address, not the
+	// proxy's own loopback address.
+	rec := h.request(http.MethodGet, "/v1/news/feed", map[string]string{
+		"X-Forwarded-For": "173.245.48.1",
+	}, nil, "127.0.0.1:5555")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("trusted proxy status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := <-gotXFF; got != "173.245.48.1" {
+		t.Errorf("upstream X-Forwarded-For = %q, want 173.245.48.1", got)
+	}
+
+	// An untrusted direct peer cannot spoof XFF; the upstream receives the
+	// peer address.
+	rec = h.request(http.MethodGet, "/v1/news/feed", map[string]string{
+		"X-Forwarded-For": "173.245.48.1",
+	}, nil, "192.0.2.7:5555")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("untrusted peer status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := <-gotXFF; got != "192.0.2.7" {
+		t.Errorf("upstream X-Forwarded-For = %q, want 192.0.2.7", got)
+	}
+}
