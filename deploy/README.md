@@ -12,8 +12,10 @@ against a live host yet; the compose file and images are the planned topology.
 - `Dockerfile.go` — multi-stage build for any Go service (`--build-arg APP=<name>`).
 - `Dockerfile.bun` — multi-stage build for Bun/Elysia services (bundles `src/index.ts`
   with Bun and copies migrations/glossary assets).
-- `Caddyfile` — TLS + reverse proxy to `gateway:8080` with streaming-friendly
-  settings (no compression, `flush_interval -1`).
+- `caddy/Caddyfile` — TLS + reverse proxy to `gateway:8080` with streaming-friendly
+  settings (no compression, `flush_interval -1`). Mounted as a directory
+  (`./caddy:/etc/caddy`) so it also works on Docker runtimes that reject
+  single-file bind mounts.
 - `postgres/init/010-create-roles.sh` — creates one least-privilege role and
   schema per service on first database initialization.
 - `.env.example` — required secrets and tunables; copy to `deploy/.env`.

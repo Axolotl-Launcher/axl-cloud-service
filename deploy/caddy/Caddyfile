@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 {
-	email {$ACME_EMAIL}
+	# ACME account email is optional; set it here if you use automatic HTTPS
+	# and want expiry notices, e.g. `email ops@example.com`.
 }
 
 {$AXL_SITE_ADDRESS::80} {

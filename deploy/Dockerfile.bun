@@ -9,23 +9,26 @@ FROM oven/bun:${BUN_VERSION}-slim AS bunbin
 FROM node:26-bookworm-slim AS build
 ARG APP
 COPY --from=bunbin /usr/local/bin/bun /usr/local/bin/bun
-RUN corepack enable && corepack prepare pnpm@12.31.0 --activate
+# Node 26 no longer bundles corepack; install pnpm directly.
+RUN npm install -g pnpm@12.31.0 --no-fund --no-audit
 WORKDIR /src
 COPY . .
 RUN pnpm install --frozen-lockfile --filter @axl-cloud/${APP}...
 WORKDIR /src/apps/${APP}
 RUN bun build ./src/index.ts --target bun --outfile dist/index.js \
-    && mkdir -p /out/dist \
+    && mkdir -p /out/dist /out/glossary \
     && cp dist/index.js /out/dist/index.js \
     && if [ -d src/migrations ]; then cp -r src/migrations /out/dist/migrations; fi \
-    && if [ -d glossary ]; then cp -r glossary /out/glossary; fi \
-    && if [ -d src/glossary ]; then cp -r src/glossary /out/glossary; fi
+    && if [ -d glossary ]; then cp -r glossary/. /out/glossary/; fi \
+    && if [ -d src/glossary ]; then cp -r src/glossary/. /out/glossary/; fi
 
 FROM oven/bun:${BUN_VERSION}-slim AS runtime
 ARG APP
 WORKDIR /app
-COPY --from=build /out/dist ./dist
-COPY --from=build /out/glossary ./glossary
+# /data backs optional state volumes (for example news-pipeline state).
+RUN mkdir -p /data && chown -R bun:bun /app /data
+COPY --from=build --chown=bun:bun /out/dist ./dist
+COPY --from=build --chown=bun:bun /out/glossary ./glossary
 ENV NODE_ENV=production
 USER bun
 ENTRYPOINT ["bun", "dist/index.js"]
