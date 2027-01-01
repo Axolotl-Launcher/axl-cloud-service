@@ -982,6 +982,28 @@ func TestRunAssociatesDetachedSignatureArtifacts(t *testing.T) {
 	if sigRequests.Load() != 1 || len(assets.recorded()) != assetCountBefore {
 		t.Fatalf("dry run fetched signature or staged assets")
 	}
+
+	// Metadata-only import (--skip-assets) skips both signature downloads and
+	// staging for the same version in a fresh store.
+	metaStore := store.NewMemoryStore()
+	meta, err := Run(context.Background(), Options{
+		LegacyOrigin: legacy.URL, AssetsInternalURL: assets.server.URL, SkipAssets: true,
+	}, Deps{Store: metaStore})
+	if err != nil || meta.Failed != 0 || meta.Imported != 1 {
+		t.Fatalf("skip-assets summary=%+v err=%v", meta, err)
+	}
+	if sigRequests.Load() != 1 || len(assets.recorded()) != assetCountBefore {
+		t.Fatalf("skip-assets fetched signature or staged assets")
+	}
+	metaVersion, err := metaStore.GetVersion(context.Background(), "1.4.0")
+	if err != nil || len(metaVersion.Artifacts) != 1 {
+		t.Fatalf("skip-assets version=%+v err=%v", metaVersion, err)
+	}
+	metaArtifact := metaVersion.Artifacts[0]
+	if metaArtifact.Ready || metaArtifact.Signature != nil ||
+		metaArtifact.SignatureFilename == nil || *metaArtifact.SignatureFilename != "Axolotl_1.4.0_x64-setup.exe.sig" {
+		t.Fatalf("skip-assets artifact=%+v", metaArtifact)
+	}
 }
 
 func TestRunDetachedSignatureFailureFailsVersion(t *testing.T) {

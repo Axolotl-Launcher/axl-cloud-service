@@ -594,7 +594,9 @@ database write for that version, and processing continues with other versions.
   idempotent re-runs never re-stage artifacts.
 - Detached signature files are fetched after the existing-version check and
   before staging; a signature fetch or validation failure fails that version
-  without writing the database or calling the assets stage API.
+  without writing the database or calling the assets stage API. With
+  `--skip-assets` neither signature downloads nor staging run (metadata-only
+  import; artifacts remain `ready=false` with `signature_filename` preserved).
 - Staging sends only public artifacts whose `source_url` is `http`/`https`:
   `POST {assets-internal-url}/internal/releases/{version}/stage` with the
   service bearer token and `{release_tag, release_id, channels, artifacts:[{filename, url, size_bytes, sha256, signature_filename, signature}]}`.
