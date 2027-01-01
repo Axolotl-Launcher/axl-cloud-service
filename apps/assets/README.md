@@ -220,6 +220,45 @@ Stage errors:
 | 502  | `download_failed`   | non-200 upstream status, network error, read failure or timeout                                                                             |
 | 500  | `internal_error`    | storage/filesystem failure                                                                                                                  |
 
+### `POST /internal/releases/{version}/manifest`
+
+Registers metadata-only manifest rows in `state=pruned` without downloading or
+writing local files. Used for legacy versions whose files were pruned from the
+old server: `/dist` answers with the GitHub release 302 fallback while the
+version remains in the catalog. Existing rows are never modified or downgraded
+(re-registration is idempotent).
+
+Request:
+
+```json
+{
+  "release_tag": "v1.9.4",
+  "release_id": 4242,
+  "channels": ["release"],
+  "revoked": false,
+  "artifacts": [
+    {
+      "filename": "Axolotl_1.9.4_x64-setup.exe",
+      "size_bytes": 123456,
+      "sha256": "<64 hex>"
+    },
+    {
+      "filename": "Axolotl_1.9.4_x64-setup.exe.sig",
+      "size_bytes": 42,
+      "sha256": "<64 hex>",
+      "signature_of": "Axolotl_1.9.4_x64-setup.exe"
+    }
+  ]
+}
+```
+
+- `artifacts` must contain 1..limit unique valid filenames, valid 64-hex
+  `sha256`, non-negative sizes, and every non-empty `signature_of` must name
+  another artifact in the same request.
+- `revoked=true` registers rows that return `404 not_found` on `/dist` even
+  when `ASSETS_ALLOW_REVOKED_DOWNLOADS` is false (matching revoked versions).
+- Response `200`: `{ "version": "1.9.4", "registered": 2, "existing": 0 }`.
+
 ### `POST /internal/releases/{version}/revoke`
 
 Optional body `{"reason":"..."}` (`reason` is accepted but not persisted).

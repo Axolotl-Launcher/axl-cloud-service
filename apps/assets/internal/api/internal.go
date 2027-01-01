@@ -49,6 +49,21 @@ func (h *Handler) stage(c *echo.Context) error {
 	return c.JSON(http.StatusOK, result)
 }
 
+// registerManifest inserts metadata-only pruned manifest rows for a version so
+// /dist requests can use the GitHub 302 fallback.
+func (h *Handler) registerManifest(c *echo.Context) error {
+	version := c.Param("version")
+	var req blob.RegisterRequest
+	if err := decodeJSONBody(c, &req, false); err != nil {
+		return err
+	}
+	result, err := h.svc.RegisterPruned(c.Request().Context(), version, req)
+	if err != nil {
+		return h.mapError(c, err)
+	}
+	return c.JSON(http.StatusOK, result)
+}
+
 type revokeRequest struct {
 	Reason string `json:"reason,omitempty"`
 }

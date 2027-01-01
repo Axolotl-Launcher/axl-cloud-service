@@ -50,11 +50,18 @@ type recordedStage struct {
 	Body    assetsclient.StageRequest
 }
 
+type recordedRegister struct {
+	Version string
+	Auth    string
+	Body    assetsclient.RegisterRequest
+}
+
 type fakeAssets struct {
 	server      *httptest.Server
 	token       string
 	mu          sync.Mutex
 	requests    []recordedStage
+	registers   []recordedRegister
 	failVersion string
 }
 
@@ -80,8 +87,49 @@ func (fa *fakeAssets) recorded() []recordedStage {
 	return out
 }
 
+func (fa *fakeAssets) registered() []recordedRegister {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	out := make([]recordedRegister, len(fa.registers))
+	copy(out, fa.registers)
+	return out
+}
+
 func (fa *fakeAssets) handle(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/internal/releases/") || !strings.HasSuffix(r.URL.Path, "/stage") {
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/internal/releases/") {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/manifest") {
+		version := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/internal/releases/"), "/manifest")
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read body", http.StatusBadRequest)
+			return
+		}
+		var req assetsclient.RegisterRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			http.Error(w, "decode body", http.StatusBadRequest)
+			return
+		}
+		auth := r.Header.Get("Authorization")
+		fa.mu.Lock()
+		fa.registers = append(fa.registers, recordedRegister{Version: version, Auth: auth, Body: req})
+		fa.mu.Unlock()
+		if auth != "Bearer "+fa.token {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"code":"unauthorized","message":"bad token"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":    version,
+			"registered": len(req.Artifacts),
+			"existing":   0,
+		})
+		return
+	}
+	if !strings.HasSuffix(r.URL.Path, "/stage") {
 		http.NotFound(w, r)
 		return
 	}
@@ -1165,5 +1213,108 @@ func TestRunFetchBaseSeparatesSourceURLFromDownloadURL(t *testing.T) {
 	}
 	if got, want := recorded[0].Body.Artifacts[0].URL, "http://mirror.internal:18099/dist/1.7.0/fetch.exe"; got != want {
 		t.Fatalf("staged download URL = %q, want %q", got, want)
+	}
+}
+
+func TestRunPrunedAssetsRegistersManifestFallback(t *testing.T) {
+	sigContent := "untrusted comment: sig\nRWQ==\n"
+	sigSum := sha256.Sum256([]byte(sigContent))
+	mainSum := strings.Repeat("9", 64)
+	mainSize := int64(4096)
+	payload := map[string]any{
+		"versions": []any{
+			map[string]any{
+				"version": "1.8.0", "channel": "release", "status": "published",
+				"release_tag": "v1.8.0", "release_id": "123456",
+				"artifacts": []any{
+					map[string]any{
+						"platform": "windows", "architecture": "x86_64", "kind": "installer",
+						"filename": "setup-1.8.0.exe", "size": mainSize, "sha256": mainSum,
+						"is_public": true, "signature_filename": "setup-1.8.0.exe.sig",
+					},
+					map[string]any{
+						"platform": "", "architecture": "", "kind": "signature",
+						"filename": "setup-1.8.0.exe.sig", "size": len(sigContent),
+						"sha256": hex.EncodeToString(sigSum[:]), "is_public": false,
+					},
+				},
+			},
+			map[string]any{
+				"version": "1.7.0", "channel": "release", "status": "revoked",
+				"release_tag": "v1.7.0", "release_id": "120000",
+				"revoked_at": "2026-06-01T00:00:00Z", "revoke_reason": "broken",
+				"artifacts": []any{
+					map[string]any{
+						"platform": "windows", "architecture": "x86_64", "kind": "installer",
+						"filename": "setup-1.7.0.exe", "size": 10, "sha256": strings.Repeat("8", 64),
+						"is_public": true,
+					},
+				},
+			},
+		},
+	}
+	legacy := newFakeLegacy(t, http.StatusOK, mustJSON(t, payload))
+	assets := newFakeAssets(t, "token")
+	st := store.NewMemoryStore()
+	opts := Options{
+		LegacyOrigin:         legacy.server.URL,
+		LegacyDistBase:       "https://dist.axlmc.org/dist",
+		AssetsInternalURL:    assets.server.URL,
+		InternalServiceToken: "token",
+		PrunedAssets:         true,
+	}
+	summary, err := Run(context.Background(), opts, Deps{Store: st})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if summary.Imported != 2 || summary.Failed != 0 || len(assets.recorded()) != 0 {
+		t.Fatalf("summary=%+v stageCalls=%d", summary, len(assets.recorded()))
+	}
+	regs := assets.registered()
+	if len(regs) != 2 {
+		t.Fatalf("register calls = %+v", regs)
+	}
+	byVersion := map[string]recordedRegister{}
+	for _, reg := range regs {
+		byVersion[reg.Version] = reg
+	}
+	reg := byVersion["1.8.0"]
+	if reg.Auth != "Bearer token" || reg.Body.ReleaseTag != "v1.8.0" || reg.Body.ReleaseID == nil ||
+		*reg.Body.ReleaseID != 123456 || reg.Body.Revoked || len(reg.Body.Artifacts) != 2 {
+		t.Fatalf("1.8.0 register = %+v", reg)
+	}
+	parent := reg.Body.Artifacts[0]
+	sig := reg.Body.Artifacts[1]
+	if parent.Filename != "setup-1.8.0.exe" || parent.SizeBytes != mainSize || parent.SHA256 != mainSum || parent.SignatureOf != "" {
+		t.Fatalf("parent artifact = %+v", parent)
+	}
+	if sig.Filename != "setup-1.8.0.exe.sig" || sig.SignatureOf != "setup-1.8.0.exe" ||
+		sig.SizeBytes != int64(len(sigContent)) || sig.SHA256 != hex.EncodeToString(sigSum[:]) {
+		t.Fatalf("signature artifact = %+v", sig)
+	}
+	revokedReg := byVersion["1.7.0"]
+	if !revokedReg.Body.Revoked || len(revokedReg.Body.Artifacts) != 1 {
+		t.Fatalf("revoked register = %+v", revokedReg)
+	}
+	v, err := st.GetVersion(context.Background(), "1.8.0")
+	if err != nil || len(v.Artifacts) != 1 || v.Artifacts[0].Ready || v.Artifacts[0].Signature != nil ||
+		v.Artifacts[0].SignatureFilename == nil || *v.Artifacts[0].SignatureFilename != "setup-1.8.0.exe.sig" ||
+		v.Artifacts[0].SourceURL != "https://dist.axlmc.org/dist/1.8.0/setup-1.8.0.exe" {
+		t.Fatalf("stored artifact = %+v err=%v", v, err)
+	}
+
+	// Re-running for existing versions registers the same manifests again
+	// (idempotent backfill) and reports exists.
+	summary2, err := Run(context.Background(), opts, Deps{Store: st})
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if summary2.Skipped != 2 || summary2.Failed != 0 || len(assets.registered()) != 4 {
+		t.Fatalf("rerun summary=%+v registers=%d", summary2, len(assets.registered()))
+	}
+	for _, r := range summary2.Versions {
+		if r.Action != ResultExists {
+			t.Fatalf("rerun action = %+v", r)
+		}
 	}
 }

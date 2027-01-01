@@ -124,6 +124,56 @@ func (s *MemoryStore) StageBlobs(_ context.Context, in StageInput, now time.Time
 	return out, nil
 }
 
+func (s *MemoryStore) RegisterPrunedBlobs(_ context.Context, in StageInput, revoked bool, now time.Time) (int, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now = now.UTC()
+	registered, existing := 0, 0
+	for _, sb := range in.Blobs {
+		key := blobKey{version: in.Version, filename: sb.Filename}
+		if _, found := s.blobs[key]; found {
+			existing++
+			continue
+		}
+		b := Blob{
+			Version:      in.Version,
+			Filename:     sb.Filename,
+			SizeBytes:    sb.SizeBytes,
+			SHA256:       sb.SHA256,
+			RelativePath: sb.RelativePath,
+			ContentType:  sb.ContentType,
+			Channels:     mergeChannels(nil, in.Channels),
+			IsSignature:  sb.IsSignature,
+			State:        StatePruned,
+			Revoked:      revoked,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		}
+		if revoked {
+			at := now
+			b.RevokedAt = &at
+		}
+		if sb.SignatureOf != nil {
+			v := *sb.SignatureOf
+			b.SignatureOf = &v
+		}
+		if in.ReleaseTag != nil {
+			v := *in.ReleaseTag
+			b.ReleaseTag = &v
+		}
+		if in.ReleaseID != nil {
+			v := *in.ReleaseID
+			b.ReleaseID = &v
+		}
+		if b.Channels == nil {
+			b.Channels = []string{}
+		}
+		s.blobs[key] = cloneBlob(b)
+		registered++
+	}
+	return registered, existing, nil
+}
+
 func (s *MemoryStore) MarkVersionRevoked(_ context.Context, version string, now time.Time) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

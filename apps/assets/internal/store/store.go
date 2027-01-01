@@ -83,6 +83,12 @@ type Store interface {
 	// revoked=false.
 	StageBlobs(ctx context.Context, in StageInput, now time.Time) ([]Blob, error)
 
+	// RegisterPrunedBlobs inserts manifest rows in state=pruned for the given
+	// version without writing local files. Existing rows are left untouched
+	// (returned in existing count), so re-registration is idempotent and stored
+	// blobs are never downgraded. returns (registered, existing, error).
+	RegisterPrunedBlobs(ctx context.Context, in StageInput, revoked bool, now time.Time) (int, int, error)
+
 	// MarkVersionRevoked marks every manifest row of version revoked. It is
 	// idempotent and returns the number of rows belonging to the version.
 	MarkVersionRevoked(ctx context.Context, version string, now time.Time) (int64, error)

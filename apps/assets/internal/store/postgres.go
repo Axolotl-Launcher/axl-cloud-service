@@ -243,6 +243,60 @@ func (s *PostgresStore) StageBlobs(ctx context.Context, in StageInput, now time.
 	return out, nil
 }
 
+func (s *PostgresStore) RegisterPrunedBlobs(ctx context.Context, in StageInput, revoked bool, now time.Time) (int, int, error) {
+	now = now.UTC()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	registered, existing := 0, 0
+	for _, sb := range in.Blobs {
+		channels := mergeChannels(nil, in.Channels)
+		if channels == nil {
+			channels = []string{}
+		}
+		channelsJSON, err := json.Marshal(channels)
+		if err != nil {
+			return 0, 0, fmt.Errorf("encode channels: %w", err)
+		}
+		var signatureOf *string
+		if sb.SignatureOf != nil {
+			v := *sb.SignatureOf
+			signatureOf = &v
+		}
+		var revokedAt *time.Time
+		if revoked {
+			at := now
+			revokedAt = &at
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO assets.blobs (
+				version, filename, size_bytes, sha256, relative_path, content_type,
+				release_tag, release_id, channels, signature_of, is_signature,
+				state, revoked, revoked_at, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			ON CONFLICT (version, filename) DO NOTHING`,
+			in.Version, sb.Filename, sb.SizeBytes, sb.SHA256, sb.RelativePath, sb.ContentType,
+			in.ReleaseTag, in.ReleaseID, channelsJSON, signatureOf, sb.IsSignature,
+			StatePruned, revoked, revokedAt, now, now,
+		)
+		if err != nil {
+			return 0, 0, fmt.Errorf("register pruned blob %s: %w", sb.Filename, err)
+		}
+		if tag.RowsAffected() == 1 {
+			registered++
+		} else {
+			existing++
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, 0, fmt.Errorf("commit register pruned: %w", err)
+	}
+	return registered, existing, nil
+}
+
 func (s *PostgresStore) MarkVersionRevoked(ctx context.Context, version string, now time.Time) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE assets.blobs

@@ -75,6 +75,7 @@ func Register(e *echo.Echo, svc *blob.Service, opts Options) *Handler {
 
 	auth := servicekit.ServiceAuth(opts.ServiceToken)
 	e.POST("/internal/releases/:version/stage", h.stage, auth)
+	e.POST("/internal/releases/:version/manifest", h.registerManifest, auth)
 	e.POST("/internal/releases/:version/revoke", h.revoke, auth)
 	e.POST("/internal/releases/:version/restore", h.restore, auth)
 	e.DELETE("/internal/releases/:version", h.deleteVersion, auth)

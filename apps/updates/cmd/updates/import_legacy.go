@@ -38,6 +38,7 @@ func runImportLegacy(args []string) int {
 		only         string
 		dryRun       bool
 		skipAssets   bool
+		prunedAssets bool
 		timeout      time.Duration
 	)
 	fs.StringVar(&legacyOrigin, "legacy-origin", originDefault, "legacy update server API base URL (env LEGACY_UPDATE_ORIGIN)")
@@ -48,6 +49,7 @@ func runImportLegacy(args []string) int {
 	fs.StringVar(&only, "only", "", "comma-separated version list to import")
 	fs.BoolVar(&dryRun, "dry-run", false, "fetch and report planned imports without touching the database or assets service")
 	fs.BoolVar(&skipAssets, "skip-assets", false, "do not stage artifacts in the assets service (artifacts are imported ready=false)")
+	fs.BoolVar(&prunedAssets, "pruned-assets", false, "register metadata-only pruned manifests in assets (no downloads) so /dist uses GitHub 302 fallback")
 	fs.DurationVar(&timeout, "timeout", legacyimport.DefaultTimeout, "timeout per HTTP call")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -75,11 +77,13 @@ func runImportLegacy(args []string) int {
 	opts := legacyimport.Options{
 		LegacyOrigin:         origin,
 		LegacyDistBase:       strings.TrimRight(distBase, "/"),
+		LegacyFetchBase:      strings.TrimRight(strings.TrimSpace(legacyFetch), "/"),
 		AssetsInternalURL:    strings.TrimSpace(assetsURL),
 		InternalServiceToken: strings.TrimSpace(token),
 		Only:                 onlyList,
 		DryRun:               dryRun,
 		SkipAssets:           skipAssets,
+		PrunedAssets:         prunedAssets,
 		Timeout:              timeout,
 	}
 
@@ -93,6 +97,10 @@ func runImportLegacy(args []string) int {
 		}
 		if !skipAssets && opts.InternalServiceToken == "" {
 			fmt.Fprintln(os.Stderr, "import-legacy: --internal-service-token (or INTERNAL_SERVICE_TOKEN) is required unless --skip-assets or --dry-run is set")
+			return 1
+		}
+		if skipAssets && prunedAssets {
+			fmt.Fprintln(os.Stderr, "import-legacy: --pruned-assets cannot be combined with --skip-assets")
 			return 1
 		}
 		if err := store.Migrate(ctx, dsn); err != nil {

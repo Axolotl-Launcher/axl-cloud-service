@@ -111,3 +111,55 @@ func TestPostgresStoreIntegration(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestPostgresRegisterPrunedIntegration(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	if err := Migrate(ctx, dsn); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	s, err := NewPostgresStore(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer s.Close()
+	version := "98.0.0-pgprune-" + time.Now().UTC().Format("20060102150405.000000000")
+	t.Cleanup(func() { _, _ = s.DeleteVersion(context.Background(), version) })
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tag := "v" + version
+	id := int64(9002)
+	in := StageInput{
+		Version:    version,
+		ReleaseTag: &tag,
+		ReleaseID:  &id,
+		Channels:   []string{"release"},
+		Blobs: []StageBlob{
+			{Filename: "a.bin", SizeBytes: 4, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RelativePath: version + "/a.bin", ContentType: "application/octet-stream"},
+			{Filename: "a.bin.sig", SizeBytes: 2, SHA256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", RelativePath: version + "/a.bin.sig", ContentType: "application/octet-stream", IsSignature: true, SignatureOf: strPtr("a.bin")},
+		},
+	}
+	registered, existing, err := s.RegisterPrunedBlobs(ctx, in, false, now)
+	if err != nil || registered != 2 || existing != 0 {
+		t.Fatalf("register = %d/%d err=%v", registered, existing, err)
+	}
+	got, err := s.GetBlob(ctx, version, "a.bin")
+	if err != nil || got.State != StatePruned || got.Revoked || got.ReleaseTag == nil || *got.ReleaseTag != tag || got.ReleaseID == nil || *got.ReleaseID != id {
+		t.Fatalf("pruned blob = %+v err=%v", got, err)
+	}
+	sig, err := s.GetBlob(ctx, version, "a.bin.sig")
+	if err != nil || !sig.IsSignature || sig.SignatureOf == nil || *sig.SignatureOf != "a.bin" {
+		t.Fatalf("signature blob = %+v err=%v", sig, err)
+	}
+	// Idempotent re-register leaves rows untouched.
+	registered, existing, err = s.RegisterPrunedBlobs(ctx, in, true, now.Add(time.Minute))
+	if err != nil || registered != 0 || existing != 2 {
+		t.Fatalf("re-register = %d/%d err=%v", registered, existing, err)
+	}
+	got, _ = s.GetBlob(ctx, version, "a.bin")
+	if got.Revoked || got.State != StatePruned {
+		t.Fatalf("existing row changed: %+v", got)
+	}
+}

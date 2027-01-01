@@ -55,7 +55,10 @@ type Options struct {
 	Only                 []string
 	DryRun               bool
 	SkipAssets           bool
-	Timeout              time.Duration
+	// PrunedAssets registers metadata-only pruned manifest rows in the assets
+	// service (no downloads) so /dist requests fall back to GitHub with 302.
+	PrunedAssets bool
+	Timeout      time.Duration
 }
 
 // Deps supplies injectable dependencies for Run.
@@ -138,6 +141,9 @@ func Run(ctx context.Context, opts Options, deps Deps) (Summary, error) {
 	nowFn := deps.Now
 	if nowFn == nil {
 		nowFn = time.Now
+	}
+	if opts.PrunedAssets && opts.SkipAssets {
+		return Summary{}, errors.New("--pruned-assets cannot be combined with --skip-assets")
 	}
 	origin := strings.TrimRight(strings.TrimSpace(opts.LegacyOrigin), "/")
 	if origin == "" {
@@ -272,23 +278,36 @@ func Run(ctx context.Context, opts Options, deps Deps) (Summary, error) {
 				Plans:     mapped.Plans,
 				Audit:     buildAudit(origin, mapped, nowFn().UTC(), idx),
 			})
+			if err == nil && outcome.Action == store.ImportActionExists && opts.PrunedAssets && assets != nil {
+				if rerr := registerPrunedArtifacts(ctx, assets, mapped, timeout); rerr != nil {
+					summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "assets manifest register failed: " + rerr.Error()})
+					continue
+				}
+			}
 			recordOutcome(&summary, version, outcome, err)
 			continue
 		}
 
-		if !opts.SkipAssets {
-			if err := populateSignatures(ctx, httpClient, &mapped, timeout); err != nil {
-				summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "signature fetch failed: " + err.Error()})
+		if opts.PrunedAssets && assets != nil {
+			if err := registerPrunedArtifacts(ctx, assets, mapped, timeout); err != nil {
+				summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "assets manifest register failed: " + err.Error()})
 				continue
 			}
-		}
-		if !opts.SkipAssets && assets != nil {
-			staged, err := stageArtifacts(ctx, assets, mapped, fetchBase)
-			if err != nil {
-				summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "assets stage failed: " + err.Error()})
-				continue
+		} else {
+			if !opts.SkipAssets {
+				if err := populateSignatures(ctx, httpClient, &mapped, timeout); err != nil {
+					summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "signature fetch failed: " + err.Error()})
+					continue
+				}
 			}
-			mapped.Artifacts = staged
+			if !opts.SkipAssets && assets != nil {
+				staged, err := stageArtifacts(ctx, assets, mapped, fetchBase)
+				if err != nil {
+					summary.add(VersionResult{Version: version, Action: ResultFailed, Reason: "assets stage failed: " + err.Error()})
+					continue
+				}
+				mapped.Artifacts = staged
+			}
 		}
 		outcome, err := deps.Store.ImportLegacyVersion(ctx, store.LegacyImportInput{
 			Version:   mapped.Version,
@@ -385,6 +404,59 @@ func isHTTPURL(raw string) bool {
 		return false
 	}
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// registerPrunedArtifacts records metadata-only (pruned) manifest rows for the
+// version in the assets service so /dist requests answer with the GitHub 302
+// fallback instead of downloading files.
+func registerPrunedArtifacts(ctx context.Context, assets *assetsclient.Client, mapped mappedVersion, timeout time.Duration) error {
+	req := assetsclient.RegisterRequest{
+		Channels:  append([]string(nil), mapped.Channels...),
+		Artifacts: []assetsclient.RegisterArtifact{},
+	}
+	if mapped.Version.ReleaseTag != nil {
+		req.ReleaseTag = *mapped.Version.ReleaseTag
+	}
+	if mapped.Version.ReleaseID != nil {
+		v := *mapped.Version.ReleaseID
+		req.ReleaseID = &v
+	}
+	req.Revoked = mapped.Version.Status == domain.StatusRevoked
+	for _, a := range mapped.Artifacts {
+		if !a.IsPublic {
+			continue
+		}
+		req.Artifacts = append(req.Artifacts, assetsclient.RegisterArtifact{
+			Filename:  a.Filename,
+			SizeBytes: a.SizeBytes,
+			SHA256:    a.SHA256,
+		})
+		if ref, ok := mapped.SignatureFiles[a.Filename]; ok {
+			size := int64(0)
+			if ref.SizeBytes != nil {
+				size = *ref.SizeBytes
+			}
+			req.Artifacts = append(req.Artifacts, assetsclient.RegisterArtifact{
+				Filename:    ref.Filename,
+				SizeBytes:   size,
+				SHA256:      ref.SHA256,
+				SignatureOf: a.Filename,
+			})
+		}
+	}
+	if len(req.Artifacts) == 0 {
+		return nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := assets.RegisterPruned(callCtx, mapped.Version.Version, req)
+	if err != nil {
+		return err
+	}
+	if resp.Version != "" && resp.Version != mapped.Version.Version {
+		return fmt.Errorf("assets manifest register returned version %q for %q", resp.Version, mapped.Version.Version)
+	}
+	return nil
 }
 
 func stageArtifacts(ctx context.Context, assets *assetsclient.Client, mapped mappedVersion, fetchBase string) ([]domain.Artifact, error) {
