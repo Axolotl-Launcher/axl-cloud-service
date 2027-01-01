@@ -88,17 +88,18 @@ func run() error {
 		MaxEventAgeDays:  cfg.MaxEventAgeDays,
 		RawRetentionDays: cfg.RawRetentionDays,
 		Now:              time.Now,
+		Auth:             server,
 	}); err != nil {
 		return err
 	}
 	if cfg.Service.ServiceToken == "" {
 		server.Logger().Warn("INTERNAL_SERVICE_TOKEN is empty; event ingestion will respond with 503 service_auth_unconfigured")
 	}
-	if cfg.Service.AdminToken == "" {
-		server.Logger().Warn("ADMIN_TOKEN is empty; report APIs will respond with 503 admin_auth_unconfigured")
+	if cfg.Service.AdminToken == "" && !cfg.Service.OIDCEnabled() {
+		server.Logger().Warn("ADMIN_TOKEN and OIDC are not configured; report APIs will respond with 503 admin_auth_unconfigured")
 	}
-	if cfg.RawToken == "" {
-		server.Logger().Warn("ANALYTICS_RAW_TOKEN is empty; raw detail endpoint will respond with 403 raw_access_disabled")
+	if cfg.RawToken == "" && !cfg.Service.OIDCEnabled() {
+		server.Logger().Warn("ANALYTICS_RAW_TOKEN and OIDC are not configured; raw detail endpoint will respond with 403 raw_access_disabled")
 	}
 
 	worker := retention.New(st, cfg.RawRetentionDays, cfg.RetentionInterval, server.Logger())

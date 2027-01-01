@@ -51,6 +51,9 @@ func parseLegacyAdminBody(c *echo.Context) (map[string]json.RawMessage, legacyAd
 		}
 		meta.Reason = s
 	}
+	if op := strings.TrimSpace(servicekit.Operator(c)); op != "" {
+		meta.Operator = op
+	}
 	return obj, meta, nil
 }
 

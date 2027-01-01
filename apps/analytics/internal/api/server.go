@@ -42,6 +42,10 @@ type Options struct {
 	MaxEventAgeDays  int
 	RawRetentionDays int
 	Now              func() time.Time
+	// Auth optionally supplies servicekit role-based admin authentication
+	// (OIDC or static ADMIN_TOKEN fallback). When nil, AdminToken uses
+	// servicekit.AdminAuth and OIDC is unavailable.
+	Auth *servicekit.Server
 }
 
 // Handler wires the store and options into Echo routes.
@@ -78,14 +82,19 @@ func Register(e *echo.Echo, st store.Store, opts Options) (*Handler, error) {
 
 	e.POST("/internal/events", h.ingestEvents, servicekit.ServiceAuth(opts.ServiceToken))
 
-	admin := e.Group("/v1/admin/analytics", h.noStoreMiddleware, servicekit.AdminAuth(opts.AdminToken))
+	adminAuth := servicekit.AdminAuth(opts.AdminToken)
+	if opts.Auth != nil {
+		adminAuth = opts.Auth.RequireRoles("analytics")
+	}
+	admin := e.Group("/v1/admin/analytics", h.noStoreMiddleware, adminAuth)
 	admin.GET("/overview", h.getOverview)
 	admin.GET("/breakdown", h.getBreakdown)
 	admin.GET("/failures", h.getFailures)
 	admin.GET("/active", h.getActive)
 
-	// Raw detail access uses a dedicated token, not the admin token. It is
-	// registered outside the admin group so the admin token cannot reach it.
+	// Raw detail access uses the dedicated raw token or an OIDC token with
+	// the analytics.raw (or admin) role. The static admin token cannot reach
+	// it, keeping aggregate and raw permissions separate.
 	e.GET("/v1/admin/analytics/requests", h.getRawRequests, h.rawMiddleware)
 	return h, nil
 }
@@ -102,16 +111,18 @@ func (h *Handler) noStoreMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// rawMiddleware sets no-store, enforces the dedicated raw token and records
-// the route class. When the raw token is unset every request is rejected with
-// 403 raw_access_disabled. Presenting the admin token is rejected with 403
-// raw_access_denied so aggregate and raw permissions stay separate.
+// rawMiddleware sets no-store, enforces the dedicated raw token or OIDC role
+// and records the route class. When the raw token is unset and OIDC is not
+// configured every request is rejected with 403 raw_access_disabled.
+// Presenting the static admin token is rejected with 403 raw_access_denied so
+// aggregate and raw permissions stay separate.
 func (h *Handler) rawMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		c.Response().Header().Set("Cache-Control", "no-store")
 		servicekit.SetRouteClass(c, adminRouteClass)
 		rawToken := h.opts.RawToken
-		if rawToken == "" {
+		oidcEnabled := h.opts.Auth != nil && h.opts.Auth.OIDCEnabled()
+		if rawToken == "" && !oidcEnabled {
 			return servicekit.Forbidden("raw_access_disabled", "raw analytics access is disabled")
 		}
 		presented, ok := bearerToken(c.Request().Header.Get(servicekit.HeaderAuthorization))
@@ -122,11 +133,17 @@ func (h *Handler) rawMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		if h.opts.AdminToken != "" && servicekit.ConstantTimeEqual(presented, h.opts.AdminToken) {
 			return servicekit.Forbidden("raw_access_denied", "raw analytics access requires the dedicated raw token")
 		}
-		if !servicekit.ConstantTimeEqual(presented, rawToken) {
-			c.Response().Header().Set("WWW-Authenticate", `Bearer realm="analytics raw"`)
-			return servicekit.Unauthorized("unauthorized", "missing or invalid raw analytics token")
+		if rawToken != "" && servicekit.ConstantTimeEqual(presented, rawToken) {
+			return next(c)
 		}
-		return next(c)
+		if oidcEnabled {
+			if apiErr := h.opts.Auth.AuthorizeOIDC(c, "analytics.raw"); apiErr != nil {
+				return apiErr
+			}
+			return next(c)
+		}
+		c.Response().Header().Set("WWW-Authenticate", `Bearer realm="analytics raw"`)
+		return servicekit.Unauthorized("unauthorized", "missing or invalid raw analytics token")
 	}
 }
 
@@ -139,6 +156,9 @@ func bearerToken(header string) (string, bool) {
 }
 
 func (h *Handler) operator(c *echo.Context) (string, *servicekit.APIError) {
+	if operator := strings.TrimSpace(servicekit.Operator(c)); operator != "" {
+		return operator, nil
+	}
 	operator := strings.TrimSpace(c.Request().Header.Get(HeaderOperator))
 	if operator == "" {
 		return DefaultOperator, nil

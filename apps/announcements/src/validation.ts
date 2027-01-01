@@ -607,11 +607,23 @@ export interface OperatorExtraction {
 /**
  * Extracts the audit actor from `X-Axl-Operator` or the body's `operator`
  * helper field and returns the body without `operator` for strict validation.
+ * When `actorOverride` is supplied (for example an authenticated OIDC
+ * identity), the header/body operator is ignored and only stripped from the
+ * body.
  */
 export function extractOperator(
   request: Request,
   parsedBody: unknown,
+  actorOverride?: string,
 ): { ok: true; value: OperatorExtraction } | { ok: false; message: string } {
+  if (actorOverride !== undefined) {
+    let body = parsedBody;
+    if (isPlainObject(parsedBody) && "operator" in parsedBody) {
+      const { operator: _ignored, ...rest } = parsedBody;
+      body = rest;
+    }
+    return { ok: true, value: { actor: actorOverride, body } };
+  }
   const header = request.headers.get("x-axl-operator");
   const headerActor = header === null ? "" : header.trim();
   if (headerActor.length > 128) {

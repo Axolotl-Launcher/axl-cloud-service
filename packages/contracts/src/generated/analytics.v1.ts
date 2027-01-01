@@ -11,7 +11,7 @@ export interface paths {
         };
         /**
          * Get an overview of traffic and failures
-         * @description Returns request, failure and latency aggregates per route class for the requested window, plus update-check distinct egress estimates when available. Requires an admin bearer token with the `analytics.read` role.
+         * @description Returns request, failure and latency aggregates per route class for the requested window, plus update-check distinct egress estimates when available. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `analytics` role.
          */
         get: operations["getAnalyticsOverview"];
         put?: never;
@@ -31,7 +31,7 @@ export interface paths {
         };
         /**
          * Break down requests by a client dimension
-         * @description Returns request counts and shares grouped by one client dimension for the requested window. Requires an admin bearer token with the `analytics.read` role.
+         * @description Returns request counts and shares grouped by one client dimension for the requested window. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `analytics` role.
          */
         get: operations["getAnalyticsBreakdown"];
         put?: never;
@@ -51,7 +51,7 @@ export interface paths {
         };
         /**
          * List failure counts by route class and code
-         * @description Returns failure counts grouped by route class and error code for the requested window. Requires an admin bearer token with the `analytics.read` role.
+         * @description Returns failure counts grouped by route class and error code for the requested window. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `analytics` role.
          */
         get: operations["getAnalyticsFailures"];
         put?: never;
@@ -71,9 +71,29 @@ export interface paths {
         };
         /**
          * Get daily active egress and request estimates
-         * @description Returns daily distinct egress estimates (deduplicated with a daily rotating HMAC salt) together with update-check, download and security request counts. Requires an admin bearer token with the `analytics.read` role.
+         * @description Returns daily distinct egress estimates (deduplicated with a daily rotating HMAC salt) together with update-check, download and security request counts. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `analytics` role.
          */
         get: operations["getAnalyticsActive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/analytics/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List audited raw analytics request rows
+         * @description Returns retained raw request events ordered newest first with opaque cursor pagination. Each successful query is recorded in the raw access audit log with the actor from `X-Axl-Operator`, request id and query parameters. Raw rows include client IP and user-agent fields and are limited to the configured retention window. Requires the dedicated raw analytics bearer token (`ANALYTICS_RAW_TOKEN`) or an OIDC access token carrying the `analytics.raw` role; the aggregate `ADMIN_TOKEN` is rejected.
+         */
+        get: operations["getAnalyticsRawRequests"];
         put?: never;
         post?: never;
         delete?: never;
@@ -107,8 +127,8 @@ export interface components {
         /** @description Aggregated traffic metrics for one route class. */
         AnalyticsRouteClassSummary: {
             /**
-             * @description Route class identifier, for example `updates.check`.
-             * @example updates.check
+             * @description Route class identifier, for example `update_check`.
+             * @example update_check
              */
             route_class: string;
             /**
@@ -185,7 +205,7 @@ export interface components {
         AnalyticsFailureItem: {
             /**
              * @description Route class identifier.
-             * @example updates.check
+             * @example update_check
              */
             route_class: string;
             /**
@@ -236,6 +256,88 @@ export interface components {
             /** @description Methodology notes and caveats for interpreting the estimates. */
             notes: string;
         };
+        /** @description Retained raw request event. Includes raw client IP and user-agent fields; access is restricted and audited. */
+        AnalyticsRawEvent: {
+            /**
+             * Format: int64
+             * @description Raw event row identifier.
+             */
+            id: number;
+            /**
+             * Format: date-time
+             * @description Time the request occurred in UTC.
+             */
+            occurred_at: string;
+            /** @description Service that served the request. */
+            service: string;
+            /**
+             * @description Route class identifier, for example `update_check`.
+             * @example update_check
+             */
+            route_class: string;
+            /**
+             * @description Request outcome, for example `ok` or `error`.
+             * @example ok
+             */
+            outcome: string;
+            /** @description HTTP status code; null when the event was not an HTTP response. */
+            status: number | null;
+            /** @description Observed latency in milliseconds; null when unavailable. */
+            latency_ms: number | null;
+            /**
+             * Format: int64
+             * @description Response bytes served.
+             */
+            bytes: number;
+            /** @description Client source classification. */
+            source: string;
+            /** @description Launcher version reported by the client. */
+            launcher_version: string;
+            /** @description Release channel reported by the client. */
+            channel: string;
+            /** @description Operating system reported by the client. */
+            platform: string;
+            /** @description CPU architecture reported by the client. */
+            arch: string;
+            /** @description Package kind reported by the client. */
+            package_kind: string;
+            /** @description Whether the request was a priority update check. */
+            priority: boolean;
+            /** @description Raw user-agent header captured for the event. */
+            user_agent: string;
+            /** @description Raw client IP address captured for the event. */
+            client_ip: string;
+            /** @description Derived user-agent classification. */
+            user_agent_class: string;
+            /** @description Daily rotating HMAC hash of the client IP. */
+            ip_hash_daily: string;
+            /** @description Hash of the anonymous install identifier; the raw identifier is never stored. */
+            install_id_hash: string;
+            /** @description Whether the reported client context was internally inconsistent. */
+            inconsistent: boolean;
+            /** @description Reasons the client context was flagged inconsistent. */
+            inconsistency_reasons: string[];
+            /** @description Request correlation identifier. */
+            request_id: string;
+            /** @description Upstream service or handler that produced the response. */
+            upstream: string;
+            /** @description Stable error code when the request failed. */
+            error_code: string;
+            /**
+             * Format: date-time
+             * @description Time the event was ingested.
+             */
+            ingested_at: string;
+        };
+        /** @description Cursor-paginated page of raw request events with an audit notice. */
+        AnalyticsRawRequests: {
+            /** @description Raw request events ordered newest first. */
+            items: components["schemas"]["AnalyticsRawEvent"][];
+            /** @description Opaque cursor for the next page; null when there are no more results. */
+            next_cursor: string | null;
+            /** @description Notice stating that raw access is audited and limited to the retention window. */
+            notes: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -254,12 +356,12 @@ export type $defs = Record<string, never>;
 export interface operations {
     getAnalyticsOverview: {
         parameters: {
-            query: {
-                /** @description Inclusive start of the reporting window. */
-                from: string;
-                /** @description Exclusive end of the reporting window. */
-                to: string;
-                /** @description Optional route class filter, for example `updates.check`. */
+            query?: {
+                /** @description Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day. */
+                from?: string;
+                /** @description Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day. */
+                to?: string;
+                /** @description Optional route class filter, for example `update_check`. */
                 route_class?: string;
             };
             header?: never;
@@ -298,7 +400,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The authenticated principal lacks the `analytics.read` role. */
+            /** @description The authenticated principal lacks the `analytics` role. */
             403: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -337,11 +439,11 @@ export interface operations {
             query: {
                 /** @description Dimension used to group requests. */
                 dimension: components["schemas"]["AnalyticsDimension"];
-                /** @description Inclusive start of the reporting window. */
-                from: string;
-                /** @description Exclusive end of the reporting window. */
-                to: string;
-                /** @description Optional route class filter, for example `downloads.resolve`. */
+                /** @description Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day. */
+                from?: string;
+                /** @description Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day. */
+                to?: string;
+                /** @description Optional route class filter, for example `download_resolve`. */
                 route_class?: string;
             };
             header?: never;
@@ -380,7 +482,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The authenticated principal lacks the `analytics.read` role. */
+            /** @description The authenticated principal lacks the `analytics` role. */
             403: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -416,12 +518,12 @@ export interface operations {
     };
     getAnalyticsFailures: {
         parameters: {
-            query: {
-                /** @description Inclusive start of the reporting window. */
-                from: string;
-                /** @description Exclusive end of the reporting window. */
-                to: string;
-                /** @description Optional route class filter, for example `updates.check`. */
+            query?: {
+                /** @description Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day. */
+                from?: string;
+                /** @description Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day. */
+                to?: string;
+                /** @description Optional route class filter, for example `update_check`. */
                 route_class?: string;
             };
             header?: never;
@@ -460,7 +562,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The authenticated principal lacks the `analytics.read` role. */
+            /** @description The authenticated principal lacks the `analytics` role. */
             403: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -496,11 +598,11 @@ export interface operations {
     };
     getAnalyticsActive: {
         parameters: {
-            query: {
-                /** @description Inclusive start of the reporting window. */
-                from: string;
-                /** @description Exclusive end of the reporting window. */
-                to: string;
+            query?: {
+                /** @description Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day. */
+                from?: string;
+                /** @description Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day. */
+                to?: string;
             };
             header?: never;
             path?: never;
@@ -538,7 +640,94 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The authenticated principal lacks the `analytics.read` role. */
+            /** @description The authenticated principal lacks the `analytics` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The analytics service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getAnalyticsRawRequests: {
+        parameters: {
+            query?: {
+                /** @description Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day. */
+                from?: string;
+                /** @description Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day. */
+                to?: string;
+                /** @description Optional route class filter, for example `update_check`. */
+                route_class?: string;
+                /** @description Maximum number of raw events to return. */
+                limit?: number;
+                /** @description Opaque cursor returned as `next_cursor` by a previous page. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description Operator recorded in the raw access audit log; defaults to `admin`. */
+                "X-Axl-Operator"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of raw request events and the audit notice. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsRawRequests"];
+                };
+            };
+            /** @description The reporting window, filters, cursor or operator header are malformed. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid raw analytics bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Raw access is disabled (`raw_access_disabled`), a non-raw token such as the aggregate admin token was presented (`raw_access_denied`), or the OIDC principal lacks the `analytics.raw` role. */
             403: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];

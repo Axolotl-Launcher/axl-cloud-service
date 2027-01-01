@@ -18,22 +18,25 @@ instance and act on the highest matching action (`warn`, `block_install`,
 
 All configuration comes from environment variables. `SERVICE_*`, `LOG_LEVEL`,
 `ADMIN_TOKEN`, `HTTP_ADDR` and `INTERNAL_ADDR` follow the shared `servicekit`
-conventions.
+conventions; optional `OIDC_*` variables enable OIDC role-based admin
+authorization (`security` role, with static `ADMIN_TOKEN` as break-glass
+fallback).
 
-| Variable                           | Default        | Notes                                                                                                                                                                                                                 |
-| ---------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVICE_NAME`                     | `axl-security` | Service name used in logs, health and metrics.                                                                                                                                                                        |
-| `SECURITY_HTTP_ADDR` / `HTTP_ADDR` | `:8085`        | Public listener (`SECURITY_HTTP_ADDR` wins).                                                                                                                                                                          |
-| `INTERNAL_ADDR`                    | `:9095`        | Internal `/metrics` listener; set empty to disable.                                                                                                                                                                   |
-| `DATABASE_URL`                     | empty          | PostgreSQL DSN. Empty → in-memory store + warning (dev/tests only, data is not persisted). The service runs embedded goose migrations on startup; `go run ./cmd/security migrate` applies them only.                  |
-| `ADMIN_TOKEN`                      | empty          | Admin bearer token. Empty → admin routes respond `503 admin_auth_unconfigured`.                                                                                                                                       |
-| `SECURITY_SIGNING_KEY`             | empty          | 32-byte Ed25519 seed as 64 hex chars or base64url (with or without padding). Malformed values fail startup.                                                                                                           |
-| `SECURITY_SIGNING_KEY_FILE`        | empty          | Path to a file containing the same seed format (surrounding whitespace ignored, max 4 KiB). Used only when `SECURITY_SIGNING_KEY` is unset. Prefer this over the env variable in production.                          |
-| `SECURITY_KEY_ID`                  | derived        | Key identifier sent in the feed. Default: `key-<first 8 hex chars of SHA-256(public key)>`. Explicit values must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.                                                           |
-| `SECURITY_PREVIOUS_PUBLIC_KEYS`    | empty          | Optional JSON object `{"<old-key-id>":"<base64 32-byte Ed25519 public key>"}` kept for rotation verification (`signing.Signer.VerifyFeed`). Not embedded in the signed feed (the contract forbids extra feed fields). |
-| `SECURITY_FEED_MAX_AGE`            | `1h`           | Go duration (or positive integer seconds). Caps the feed `Cache-Control` freshness hints (see below). Must be positive.                                                                                               |
-| `LOG_LEVEL`                        | `info`         | `debug`, `info`, `warn` or `error`.                                                                                                                                                                                   |
-| `SERVICE_VERSION`                  | empty          | Deployed version reported by `/healthz`.                                                                                                                                                                              |
+| Variable                           | Default        | Notes                                                                                                                                                                                                                                            |
+| ---------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SERVICE_NAME`                     | `axl-security` | Service name used in logs, health and metrics.                                                                                                                                                                                                   |
+| `SECURITY_HTTP_ADDR` / `HTTP_ADDR` | `:8085`        | Public listener (`SECURITY_HTTP_ADDR` wins).                                                                                                                                                                                                     |
+| `INTERNAL_ADDR`                    | `:9095`        | Internal `/metrics` listener; set empty to disable.                                                                                                                                                                                              |
+| `DATABASE_URL`                     | empty          | PostgreSQL DSN. Empty → in-memory store + warning (dev/tests only, data is not persisted). The service runs embedded goose migrations on startup; `go run ./cmd/security migrate` applies them only.                                             |
+| `ADMIN_TOKEN`                      | empty          | Static break-glass admin bearer token (full admin). Empty and OIDC disabled → admin routes respond `503 admin_auth_unconfigured`.                                                                                                                |
+| `OIDC_*`                           | empty          | Optional OIDC access-token authorization (`OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL`, `OIDC_ROLE_CLAIM`, `OIDC_ROLE_MAP`, `OIDC_DEFAULT_ROLES`); admin routes require role `security` (or `admin`). See `packages/go/servicekit/README.md`. |
+| `SECURITY_SIGNING_KEY`             | empty          | 32-byte Ed25519 seed as 64 hex chars or base64url (with or without padding). Malformed values fail startup.                                                                                                                                      |
+| `SECURITY_SIGNING_KEY_FILE`        | empty          | Path to a file containing the same seed format (surrounding whitespace ignored, max 4 KiB). Used only when `SECURITY_SIGNING_KEY` is unset. Prefer this over the env variable in production.                                                     |
+| `SECURITY_KEY_ID`                  | derived        | Key identifier sent in the feed. Default: `key-<first 8 hex chars of SHA-256(public key)>`. Explicit values must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.                                                                                      |
+| `SECURITY_PREVIOUS_PUBLIC_KEYS`    | empty          | Optional JSON object `{"<old-key-id>":"<base64 32-byte Ed25519 public key>"}` kept for rotation verification (`signing.Signer.VerifyFeed`). Not embedded in the signed feed (the contract forbids extra feed fields).                            |
+| `SECURITY_FEED_MAX_AGE`            | `1h`           | Go duration (or positive integer seconds). Caps the feed `Cache-Control` freshness hints (see below). Must be positive.                                                                                                                          |
+| `LOG_LEVEL`                        | `info`         | `debug`, `info`, `warn` or `error`.                                                                                                                                                                                                              |
+| `SERVICE_VERSION`                  | empty          | Deployed version reported by `/healthz`.                                                                                                                                                                                                         |
 
 ### Generating a signing seed
 
@@ -310,12 +313,24 @@ evaluator.
 
 ## Administration API
 
-All `/v1/admin/security/*` routes require `Authorization: Bearer <ADMIN_TOKEN>`
-(constant-time comparison). Empty `ADMIN_TOKEN` → `503
-admin_auth_unconfigured`; missing/wrong token → `401 unauthorized` with
-`WWW-Authenticate`. The actor is taken from `X-Axl-Operator` (default `admin`,
-max 128 characters; longer → `400 invalid_operator`). All admin responses carry
-`Cache-Control: no-store`.
+All `/v1/admin/security/*` routes require role `security` via
+`servicekit.RequireRoles("security")`: a valid OIDC access token carrying role
+`security` (or `admin`) is accepted, and the static `ADMIN_TOKEN` remains a
+constant-time break-glass full-admin fallback. When neither `ADMIN_TOKEN` nor
+OIDC is configured, admin routes respond `503 admin_auth_unconfigured`; missing
+or invalid credentials → `401 unauthorized` with `WWW-Authenticate`; valid
+tokens lacking the role → `403 forbidden` (`insufficient role`). The actor is
+`servicekit.Operator(c)` (OIDC `email` claim, fallback `sub`) when present,
+otherwise `X-Axl-Operator` (default `admin`, max 128 characters; longer →
+`400 invalid_operator`). All admin responses carry `Cache-Control: no-store`.
+
+For Cloudflare Access set `OIDC_ISSUER=https://<team>.cloudflareaccess.com`,
+`OIDC_AUDIENCE=<Access app AUD tag>`,
+`OIDC_JWKS_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, and
+either map Access groups via `OIDC_ROLE_MAP`
+(e.g. `{"Security Team":["security"]}`) or set
+`OIDC_DEFAULT_ROLES=security` when the Access application itself restricts
+membership.
 
 Every mutation writes audit rows in `security.audit_logs` atomically with the
 change (`actor`, `action`, `entity_type`, `entity_id`, before/after JSON,
@@ -430,10 +445,10 @@ run only when `TEST_DATABASE_URL` is set; otherwise they are skipped.
 
 ## Limitations and follow-ups
 
-- RBAC is currently a single admin bearer token (`ADMIN_TOKEN`) with a single
-  `security` authoring role; Cloudflare Access JWT / per-role mapping is not
-  implemented yet (planned at the gateway/AxoAdmin layer). The operator header
-  is used for audit attribution only.
+- Admin authorization supports OIDC access tokens with the `security` role
+  (or `admin`) and a static break-glass `ADMIN_TOKEN` fallback; audit operators
+  prefer `servicekit.Operator(c)` (OIDC `email`, fallback `sub`), then
+  `X-Axl-Operator`. Finer-grained per-action permissions remain a follow-up.
 - Admin list endpoints load advisories/rules and apply filtering/pagination in
   memory (`cursor` encodes the last returned id; keep filters identical across
   pages). Move to SQL keyset pagination when the catalog grows.

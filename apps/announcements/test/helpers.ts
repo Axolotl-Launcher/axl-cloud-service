@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { createLogger, type Logger } from "@axl-cloud/service-kit";
+import { createLogger, type Logger, type OidcVerifier } from "@axl-cloud/service-kit";
 import { createApp } from "../src/app.ts";
 import { MemoryRepository } from "../src/memory-repository.ts";
 import type {
@@ -50,6 +50,7 @@ export interface HarnessOptions {
   repo?: AnnouncementRepository;
   resolver?: RecommendedVersionResolver;
   adminToken?: string | undefined;
+  oidc?: OidcVerifier | undefined;
   clock?: TestClock;
 }
 
@@ -100,6 +101,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     repo,
     resolver: options.resolver,
     adminToken,
+    oidc: options.oidc,
     now: () => clock.now(),
     logger: silentLogger(),
     openapi: { enabled: false },

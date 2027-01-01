@@ -195,6 +195,9 @@ catalogs:
     elysia:
       specifier: ^1.4.34
       version: 1.4.34
+    jose:
+      specifier: ^6.1.0
+      version: 6.3.1
     openapi-typescript:
       specifier: ^7.13.0
       version: 7.13.0
@@ -307,6 +310,9 @@ importers:
       elysia:
         specifier: 'catalog:'
         version: 1.4.34(@sinclair/typebox@0.34.52)(@types/bun@1.5.0)(exact-mirror@0.2.9(@sinclair/typebox@0.34.52))(file-type@22.4.0(supports-color@10.2.2))(openapi-types@13.1.1)(typescript@6.0.3)
+      jose:
+        specifier: 'catalog:'
+        version: 6.3.1
     devDependencies:
       '@types/bun':
         specifier: 'catalog:'
@@ -718,6 +724,9 @@ packages:
     resolution: {integrity: sha512-Yg7+ztRkqslMAS2iFaU+Oa4KTSidr63OsFGlOrJoW981kIYO3CGCS3wA95P1mUi/IVSJkn0D479KTJpVpvFNuw==}
     engines: {node: '>=18'}
 
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
+
   js-levenshtein@1.1.6:
     resolution: {integrity: sha512-X2BB11YZtrRqY4EnQcLX5Rh373zbK4alC1FW7D7MBhL2gtcC17cTnr6DmfHZeS0s2rTHjUTMMHfG7gO8SSdw+g==}
     engines: {node: '>=0.10.0'}
@@ -1110,6 +1119,8 @@ snapshots:
   ieee754@1.2.1: {}
 
   index-to-position@1.2.0: {}
+
+  jose@6.3.1: {}
 
   js-levenshtein@1.1.6: {}
 

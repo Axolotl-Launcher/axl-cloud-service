@@ -6,9 +6,12 @@ info:
   version: 0.1.0
   description: >-
     Artifact distribution through the legacy `/dist/{version}/{filename}`
-    route, the public `/dl/{artifact_id}` permalink, the v1 source resolver
-    and the authenticated mirror agent protocol. Every response carries an
-    `X-Request-ID` header and every error uses the shared `ErrorEnvelope`.
+    route, the public `/dl/{artifact_id}` permalink, the v1 source resolver,
+    the authenticated mirror agent protocol and the RBAC-protected mirror
+    registry administration API. Admin endpoints accept either the static
+    admin bearer token or an OIDC access token carrying the `mirrors` role (the
+    `admin` role grants all roles). Every response carries an `X-Request-ID`
+    header and every error uses the shared `ErrorEnvelope`.
   license:
     name: AGPL-3.0-or-later
 servers:
@@ -21,6 +24,8 @@ tags:
     description: Public download permalink and source resolution for Project-Sundial.
   - name: Mirror agent
     description: Authenticated protocol used by managed mirror agents.
+  - name: Admin
+    description: RBAC-protected mirror registry, purge and audit administration.
 paths:
   /dist/{version}/{filename}:
     parameters:
@@ -629,6 +634,867 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/mirror-agent/artifacts:
+    post:
+      operationId: mirrorAgentArtifacts
+      tags: [Mirror agent]
+      summary: Report per-artifact availability
+      description: >-
+        Additive extension endpoint recording per-artifact availability
+        independently of the heartbeat document. Reports that fail validation
+        are rejected as a whole; accepted reports update mirror artifact state
+        and are returned with the acknowledged report count.
+      security:
+        - MirrorToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MirrorAgentArtifactsRequest"
+      responses:
+        "200":
+          description: Artifact reports were applied.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorAgentArtifactsResponse"
+        "400":
+          description: The artifact report payload fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid mirror agent token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The mirror agent token has been revoked or is not allowed to report artifacts.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/mirrors:
+    get:
+      operationId: adminListMirrors
+      tags: [Admin]
+      summary: List mirrors
+      description: >-
+        Lists every registered mirror with derived health and artifact counts.
+        Requires an admin bearer token: either the static admin token or an OIDC
+        access token carrying the `mirrors` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: All registered mirrors.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorList"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: adminCreateMirror
+      tags: [Admin]
+      summary: Register a mirror
+      description: >-
+        Registers a managed or static mirror and returns the mirror together
+        with a freshly generated one-time agent token. Requires an admin bearer
+        token: either the static admin token or an OIDC access token carrying
+        the `mirrors` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: X-Axl-Operator
+          in: header
+          required: false
+          description: Operator recorded in the audit log; defaults to `admin`.
+          schema:
+            type: string
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MirrorCreateRequest"
+      responses:
+        "201":
+          description: The mirror was registered; `token` is shown only in this response.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorResponse"
+        "400":
+          description: The mirror document or operator header fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/mirrors/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Mirror identifier, for example `mir_0123456789abcdef01234567`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    get:
+      operationId: adminGetMirror
+      tags: [Admin]
+      summary: Get a mirror
+      description: >-
+        Returns one registered mirror with derived health and artifact counts.
+        Requires an admin bearer token: either the static admin token or an OIDC
+        access token carrying the `mirrors` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: The mirror document; no agent token is returned.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorResponse"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No mirror exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: adminPatchMirror
+      tags: [Admin]
+      summary: Update a mirror
+      description: >-
+        Updates the supplied mirror fields and increments the mirror revision.
+        Supplying `rotate_token: true` also rotates the agent token and returns
+        the new one-time token in the response. At least one field or
+        `rotate_token: true` is required. Requires an admin bearer token: either
+        the static admin token or an OIDC access token carrying the `mirrors`
+        role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          description: >-
+            Optional current revision entity tag (`"3"`, `W/"3"` or a bare
+            revision); `*` skips the revision check. A mismatched revision
+            returns `409 revision_conflict`.
+          schema:
+            type: string
+            minLength: 1
+        - name: X-Axl-Operator
+          in: header
+          required: false
+          description: Operator recorded in the audit log; defaults to `admin`.
+          schema:
+            type: string
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MirrorPatchRequest"
+      responses:
+        "200":
+          description: The updated mirror; includes `token` only when rotated.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorResponse"
+        "400":
+          description: The patch, `If-Match` header or operator header fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No mirror exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    delete:
+      operationId: adminDeleteMirror
+      tags: [Admin]
+      summary: Delete a mirror
+      description: >-
+        Permanently deletes a registered mirror and records an audit entry.
+        Requires an admin bearer token: either the static admin token or an OIDC
+        access token carrying the `mirrors` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: X-Axl-Operator
+          in: header
+          required: false
+          description: Operator recorded in the audit log; defaults to `admin`.
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        "204":
+          description: The mirror was deleted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No mirror exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/mirrors/{id}/token/rotate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Mirror identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    post:
+      operationId: adminRotateMirrorToken
+      tags: [Admin]
+      summary: Rotate a mirror agent token
+      description: >-
+        Generates and stores a new agent token hash and returns the new token
+        once in the response. Requires an admin bearer token: either the static
+        admin token or an OIDC access token carrying the `mirrors` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: X-Axl-Operator
+          in: header
+          required: false
+          description: Operator recorded in the audit log; defaults to `admin`.
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        "200":
+          description: The updated mirror with the new one-time token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorResponse"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No mirror exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/mirrors/{id}/artifacts:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Mirror identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    get:
+      operationId: adminListMirrorArtifacts
+      tags: [Admin]
+      summary: List artifacts reported by a mirror
+      description: >-
+        Returns per-artifact state rows reported by the mirror agent, including
+        purge timestamps when present. Requires an admin bearer token: either
+        the static admin token or an OIDC access token carrying the `mirrors`
+        role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Artifact state rows for the mirror.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorArtifactsResponse"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No mirror exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/purges:
+    get:
+      operationId: adminListPurges
+      tags: [Admin]
+      summary: List pending artifact purges
+      description: >-
+        Lists artifact purge requests not yet acknowledged by their mirror
+        agent. Requires an admin bearer token: either the static admin token or
+        an OIDC access token carrying the `mirrors` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Pending purge requests.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingPurgeList"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/revocations:
+    get:
+      operationId: adminListMirrorRevocations
+      tags: [Admin]
+      summary: List pending artifact revocations
+      description: >-
+        Alias of `GET /v1/admin/purges` returning artifact purge/revocation
+        requests not yet acknowledged by their mirror agent. Requires an admin
+        bearer token: either the static admin token or an OIDC access token
+        carrying the `mirrors` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Pending revocation/purge requests.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingPurgeList"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/audit:
+    get:
+      operationId: adminListMirrorAudit
+      tags: [Admin]
+      summary: List mirror administration audit entries
+      description: >-
+        Lists administrative mirror mutation audit entries, optionally filtered
+        by mirror identifier. Requires an admin bearer token: either the static
+        admin token or an OIDC access token carrying the `mirrors` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: mirror_id
+          in: query
+          required: false
+          description: Only return audit entries for this mirror identifier.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of audit entries to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: Audit entries ordered newest first.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorAuditList"
+        "400":
+          description: The `limit` query parameter is out of range.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `mirrors` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The mirrors service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
 components:
   securitySchemes:
     MirrorToken:
@@ -636,6 +1502,15 @@ components:
       in: header
       name: X-Mirror-Token
       description: Per-mirror agent bearer secret issued by the mirrors service.
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: >-
+        Static admin bearer token (`ADMIN_TOKEN`) or an OIDC access token
+        carrying the `mirrors` role (the `admin` role grants all roles). The
+        static token may be forwarded by AxoAdmin after Cloudflare Access JWT
+        validation; OIDC tokens are verified against the configured issuer,
+        audience and role claim.
   headers:
     RequestId:
       description: Correlation identifier echoed from the request or generated by the gateway.
@@ -741,6 +1616,35 @@ components:
       properties:
         error:
           $ref: "#/components/schemas/ErrorDetail"
+    RevisionConflictError:
+      description: >-
+        Returned when an `If-Match` precondition fails. The error code is
+        always `revision_conflict` and `details.current_revision` carries the
+        latest revision.
+      allOf:
+        - $ref: "#/components/schemas/ErrorEnvelope"
+        - type: object
+          required: [error]
+          properties:
+            error:
+              allOf:
+                - $ref: "#/components/schemas/ErrorDetail"
+                - type: object
+                  required: [code, details]
+                  properties:
+                    code:
+                      type: string
+                      enum: [revision_conflict]
+                      description: Always `revision_conflict`.
+                    details:
+                      type: object
+                      additionalProperties: false
+                      required: [current_revision]
+                      properties:
+                        current_revision:
+                          type: integer
+                          minimum: 0
+                          description: Current revision of the resource; refetch and retry.
     DownloadPlatform:
       type: string
       description: Client operating system hint.
@@ -819,7 +1723,9 @@ components:
     MirrorHeartbeatRequest:
       type: object
       additionalProperties: false
-      description: Periodic status report from a mirror agent.
+      description: >-
+        Periodic status report from a mirror agent. The optional `artifacts`
+        array is an additive extension accepted alongside the contract fields.
       required: [agent_version]
       properties:
         agent_version:
@@ -842,6 +1748,14 @@ components:
           type: integer
           minimum: 0
           description: Number of artifacts currently available on the mirror.
+        artifacts:
+          type: array
+          maxItems: 1000
+          description: >-
+            Additive per-artifact state reports applied with the heartbeat
+            before the response is computed.
+          items:
+            $ref: "#/components/schemas/MirrorAgentArtifactReport"
     MirrorHeartbeatResponse:
       type: object
       additionalProperties: false
@@ -951,3 +1865,471 @@ components:
           type: string
           format: date-time
           description: Server time when the acknowledgement was processed.
+    MirrorKind:
+      type: string
+      description: Kind of registered mirror.
+      enum: [managed, static]
+    MirrorArtifactState:
+      type: string
+      description: Reported availability state of an artifact on a mirror.
+      enum: [available, pending, failed, purged]
+    MirrorArtifactCounts:
+      type: object
+      additionalProperties: false
+      description: Aggregate artifact state counts for a mirror.
+      required: [total, available, pending, failed, purged, pending_purge]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+          description: Total tracked artifacts.
+        available:
+          type: integer
+          minimum: 0
+          description: Artifacts reported available.
+        pending:
+          type: integer
+          minimum: 0
+          description: Artifacts reported pending.
+        failed:
+          type: integer
+          minimum: 0
+          description: Artifacts reported failed.
+        purged:
+          type: integer
+          minimum: 0
+          description: Artifacts reported purged.
+        pending_purge:
+          type: integer
+          minimum: 0
+          description: Artifacts with an unacknowledged purge request.
+    Mirror:
+      type: object
+      additionalProperties: false
+      description: Registered download mirror without its agent token or token hash.
+      required:
+        [
+          id,
+          name,
+          public_base_url,
+          regions,
+          asns,
+          isps,
+          weight,
+          enabled,
+          kind,
+          healthy,
+          last_seen_at,
+          agent_version,
+          capacity_bytes,
+          used_bytes,
+          created_at,
+          updated_at,
+          revision,
+          artifact_counts,
+        ]
+      properties:
+        id:
+          type: string
+          description: Stable mirror identifier.
+        name:
+          type: string
+          description: Display name of the mirror.
+        public_base_url:
+          type: string
+          format: uri
+          description: Public http(s) base URL used to construct artifact download URLs.
+        regions:
+          type: array
+          description: Configured region selectors (ISO 3166-1 alpha-2 or `*`).
+          items:
+            type: string
+        asns:
+          type: array
+          description: Configured autonomous system numbers.
+          items:
+            type: integer
+            format: int64
+        isps:
+          type: array
+          description: Configured ISP names.
+          items:
+            type: string
+        weight:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Preference weight; higher values are preferred.
+        enabled:
+          type: boolean
+          description: Whether the mirror is eligible for selection.
+        kind:
+          $ref: "#/components/schemas/MirrorKind"
+        healthy:
+          type: boolean
+          description: True while the mirror has contacted the service within the heartbeat TTL.
+        last_seen_at:
+          type: [string, "null"]
+          format: date-time
+          description: Last manifest or heartbeat contact; null when never seen.
+        agent_version:
+          type: [string, "null"]
+          description: Last reported agent version; null when unknown.
+        capacity_bytes:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+          description: Last reported storage capacity in bytes; null when unknown.
+        used_bytes:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+          description: Last reported storage usage in bytes; null when unknown.
+        created_at:
+          type: string
+          format: date-time
+          description: Time the mirror was registered.
+        updated_at:
+          type: string
+          format: date-time
+          description: Time the mirror was last updated.
+        revision:
+          type: integer
+          minimum: 1
+          description: Monotonic mirror revision used for optimistic concurrency.
+        artifact_counts:
+          $ref: "#/components/schemas/MirrorArtifactCounts"
+    MirrorResponse:
+      type: object
+      additionalProperties: false
+      description: Mirror document with an optional one-time agent token.
+      required: [mirror]
+      properties:
+        mirror:
+          $ref: "#/components/schemas/Mirror"
+        token:
+          type: string
+          description: >-
+            One-time mirror agent token; present only when the mirror was
+            created or its token was rotated.
+    MirrorList:
+      type: object
+      additionalProperties: false
+      description: Registered mirrors.
+      required: [mirrors]
+      properties:
+        mirrors:
+          type: array
+          items:
+            $ref: "#/components/schemas/Mirror"
+    MirrorCreateRequest:
+      type: object
+      additionalProperties: false
+      description: Document used to register a mirror.
+      required: [name, public_base_url]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Display name of the mirror.
+        public_base_url:
+          type: string
+          format: uri
+          maxLength: 512
+          description: Absolute http(s) base URL without query, fragment or userinfo; trailing slashes are trimmed.
+        regions:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          description: Region selectors; two-letter country codes or `*`, normalized to upper case.
+          items:
+            type: string
+            pattern: '^(\*|[A-Za-z]{2})$'
+        asns:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          description: Autonomous system numbers.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 4294967295
+        isps:
+          type: array
+          maxItems: 100
+          description: ISP names, deduplicated case-insensitively.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+        weight:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Preference weight; higher values are preferred. Defaults to `100`.
+        enabled:
+          type: boolean
+          description: Whether the mirror is eligible for selection. Defaults to `true`.
+        kind:
+          description: Mirror kind; defaults to `managed`.
+          oneOf:
+            - $ref: "#/components/schemas/MirrorKind"
+            - type: "null"
+    MirrorPatchRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        Partial mirror update. At least one field or `rotate_token: true` is
+        required; omitted fields are unchanged.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Display name of the mirror.
+        public_base_url:
+          type: string
+          format: uri
+          maxLength: 512
+          description: Absolute http(s) base URL without query, fragment or userinfo.
+        regions:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          description: Region selectors; two-letter country codes or `*`.
+          items:
+            type: string
+            pattern: '^(\*|[A-Za-z]{2})$'
+        asns:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          description: Autonomous system numbers.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 4294967295
+        isps:
+          type: array
+          maxItems: 100
+          description: ISP names, deduplicated case-insensitively.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+        weight:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Preference weight; higher values are preferred.
+        enabled:
+          type: boolean
+          description: Whether the mirror is eligible for selection.
+        kind:
+          $ref: "#/components/schemas/MirrorKind"
+        rotate_token:
+          type: boolean
+          description: When true, generates a new agent token and returns it once in the response.
+    MirrorArtifact:
+      type: object
+      additionalProperties: false
+      description: State of one artifact reported by a mirror agent.
+      required: [artifact_id, version, filename, state, reported_at, purge_requested_at, purged_at]
+      properties:
+        artifact_id:
+          type: string
+          description: Stable artifact identifier.
+        version:
+          type: string
+          description: Version the artifact belongs to.
+          examples: ["1.9.4"]
+        filename:
+          type: string
+          description: File name of the artifact.
+        state:
+          $ref: "#/components/schemas/MirrorArtifactState"
+        reported_at:
+          type: string
+          format: date-time
+          description: Time of the last state report.
+        purge_requested_at:
+          type: [string, "null"]
+          format: date-time
+          description: Time a purge was requested; null when no purge is pending.
+        purged_at:
+          type: [string, "null"]
+          format: date-time
+          description: Time the purge was acknowledged; null when not purged.
+    MirrorArtifactsResponse:
+      type: object
+      additionalProperties: false
+      description: Artifact state rows for one mirror.
+      required: [mirror_id, artifacts]
+      properties:
+        mirror_id:
+          type: string
+          description: Mirror identifier.
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/MirrorArtifact"
+    PendingPurge:
+      type: object
+      additionalProperties: false
+      description: Artifact purge request not yet acknowledged by the mirror agent.
+      required:
+        [
+          mirror_id,
+          mirror_name,
+          artifact_id,
+          version,
+          filename,
+          state,
+          purge_requested_at,
+          reported_at,
+        ]
+      properties:
+        mirror_id:
+          type: string
+          description: Mirror identifier.
+        mirror_name:
+          type: string
+          description: Mirror display name.
+        artifact_id:
+          type: string
+          description: Artifact identifier.
+        version:
+          type: string
+          description: Version the artifact belongs to.
+        filename:
+          type: string
+          description: File name of the artifact.
+        state:
+          $ref: "#/components/schemas/MirrorArtifactState"
+        purge_requested_at:
+          type: string
+          format: date-time
+          description: Time the purge was requested.
+        reported_at:
+          type: string
+          format: date-time
+          description: Time of the last agent state report.
+    PendingPurgeList:
+      type: object
+      additionalProperties: false
+      description: Pending artifact purge/revocation requests.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PendingPurge"
+    MirrorAuditEntry:
+      type: object
+      additionalProperties: false
+      description: One administrative mirror mutation audit entry.
+      required: [id, actor, action, mirror_id, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Audit entry identifier.
+        actor:
+          type: string
+          description: Operator recorded for the mutation.
+        action:
+          type: string
+          description: Mutation action name.
+          examples: [create_mirror, update_mirror, rotate_token, delete_mirror]
+        mirror_id:
+          type: string
+          description: Affected mirror identifier.
+        before:
+          type: object
+          additionalProperties: true
+          description: Mirror view snapshot before the mutation; omitted when not applicable.
+        after:
+          type: object
+          additionalProperties: true
+          description: Mirror view snapshot after the mutation; omitted when not applicable.
+        created_at:
+          type: string
+          format: date-time
+          description: Time the audit entry was recorded.
+    MirrorAuditList:
+      type: object
+      additionalProperties: false
+      description: Mirror administration audit entries ordered newest first.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MirrorAuditEntry"
+    MirrorAgentArtifactReport:
+      type: object
+      additionalProperties: false
+      description: Per-artifact state report accepted from a mirror agent.
+      required: [artifact_id, state]
+      properties:
+        artifact_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable artifact identifier.
+        state:
+          $ref: "#/components/schemas/MirrorArtifactState"
+        version:
+          type: string
+          maxLength: 128
+          description: Version the artifact belongs to; known catalog ids use the catalog value.
+        filename:
+          type: string
+          maxLength: 255
+          description: File name of the artifact; known catalog ids use the catalog value.
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes; omitted or null when unknown.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Lowercase hexadecimal SHA-256 digest when reported.
+        error:
+          type: string
+          maxLength: 1024
+          description: Last synchronization error message when the report failed.
+    MirrorAgentArtifactsRequest:
+      type: object
+      additionalProperties: false
+      description: Batch of per-artifact state reports from a mirror agent.
+      required: [artifacts]
+      properties:
+        artifacts:
+          type: array
+          maxItems: 1000
+          description: Artifact reports; duplicate artifact identifiers keep the last report.
+          items:
+            $ref: "#/components/schemas/MirrorAgentArtifactReport"
+    MirrorAgentArtifactsResponse:
+      type: object
+      additionalProperties: false
+      description: Acknowledgement of an artifact report batch.
+      required: [server_time, acknowledged, reported]
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: Server time when the reports were processed.
+        acknowledged:
+          type: boolean
+          description: Whether the reports were applied.
+        reported:
+          type: integer
+          minimum: 0
+          description: Number of accepted artifact reports.

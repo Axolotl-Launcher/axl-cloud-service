@@ -17,8 +17,8 @@ The service exposes:
   v1 (`parseAnnouncements` constraints, AxoAdmin cache headers).
 - `GET /v1/announcements` — context-targeted announcement delivery with server
   side translation fallback, sanitized Markdown rendering and ETag/304 support.
-- `/v1/admin/announcements*` — bearer-protected authoring API with optimistic
-  concurrency (`If-Match`), lifecycle transitions and audit records.
+- `/v1/admin/announcements*` — bearer/OIDC-protected authoring API with
+  optimistic concurrency (`If-Match`), lifecycle transitions and audit records.
 - `/healthz`, `/readyz`, `/metrics`, `/openapi` — provided by
   `@axl-cloud/service-kit`.
 
@@ -27,15 +27,21 @@ The service exposes:
 Configuration is loaded and validated at startup (`src/config.ts`); errors name
 the offending variable and never echo values.
 
-| Variable                 | Required | Default | Description                                                                                            |
-| ------------------------ | -------- | ------- | ------------------------------------------------------------------------------------------------------ |
-| `PORT`                   | no       | `8081`  | TCP listen port (1–65535). The service always binds `0.0.0.0`.                                         |
-| `DATABASE_URL`           | no       | —       | Postgres URL. When empty the service uses the in-memory repository and logs a warning.                 |
-| `ADMIN_TOKEN`            | no       | —       | Bearer token for `/v1/admin/*`. When empty these routes return `503 auth_unconfigured`.                |
-| `UPDATES_INTERNAL_URL`   | no       | —       | Base URL of the updates service internal resolver. Required for `recommended_version_range` targeting. |
-| `UPDATES_INTERNAL_TOKEN` | no       | —       | Optional bearer token sent to the updates resolver as `Authorization: Bearer <token>`.                 |
-| `LOG_LEVEL`              | no       | `info`  | `debug`, `info`, `warn` or `error`.                                                                    |
-| `SERVICE_VERSION`        | no       | `0.1.0` | Version reported by `/healthz`, `/metrics` labels and OpenAPI.                                         |
+| Variable                 | Required | Default | Description                                                                                                                    |
+| ------------------------ | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`                   | no       | `8081`  | TCP listen port (1–65535). The service always binds `0.0.0.0`.                                                                 |
+| `DATABASE_URL`           | no       | —       | Postgres URL. When empty the service uses the in-memory repository and logs a warning.                                         |
+| `ADMIN_TOKEN`            | no       | —       | Static bearer token fallback for `/v1/admin/*`. When neither this nor OIDC is set these routes return `503 auth_unconfigured`. |
+| `OIDC_ISSUER`            | no       | —       | Exact OIDC `iss` value. Required when any `OIDC_*` variable is set.                                                            |
+| `OIDC_AUDIENCE`          | no       | —       | Expected OIDC `aud` value. Required when any `OIDC_*` variable is set.                                                         |
+| `OIDC_JWKS_URL`          | no       | —       | Explicit JWKS URL; when empty `${OIDC_ISSUER}/.well-known/openid-configuration` is discovered and cached.                      |
+| `OIDC_ROLE_CLAIM`        | no       | `roles` | Claim carrying role names (array of strings or space/comma-separated string).                                                  |
+| `OIDC_ROLE_MAP`          | no       | —       | JSON object mapping IdP role names to a local role or array of local roles; unmapped roles pass through.                       |
+| `OIDC_DEFAULT_ROLES`     | no       | —       | Comma-separated roles granted to every authenticated OIDC identity.                                                            |
+| `UPDATES_INTERNAL_URL`   | no       | —       | Base URL of the updates service internal resolver. Required for `recommended_version_range` targeting.                         |
+| `UPDATES_INTERNAL_TOKEN` | no       | —       | Optional bearer token sent to the updates resolver as `Authorization: Bearer <token>`.                                         |
+| `LOG_LEVEL`              | no       | `info`  | `debug`, `info`, `warn` or `error`.                                                                                            |
+| `SERVICE_VERSION`        | no       | `0.1.0` | Version reported by `/healthz`, `/metrics` labels and OpenAPI.                                                                 |
 
 `TEST_DATABASE_URL` is only used by the skipped-by-default Postgres integration
 test.
@@ -98,11 +104,17 @@ over the response body and `If-None-Match` → `304`.
 
 ### Admin API (`/v1/admin/announcements`)
 
-All routes require `Authorization: Bearer <ADMIN_TOKEN>` (constant-time check
-via service-kit; `503 auth_unconfigured` when the token is unset, `401
-unauthorized` otherwise). Successful admin responses include
-`Cache-Control: no-store`; single-resource and mutation responses carry
-`ETag: "<revision>"`.
+All routes require `Authorization: Bearer <token>`. The token may be the static
+`ADMIN_TOKEN` (constant-time check, full access, audit actor from
+`X-Axl-Operator` or `admin`) or an OIDC/Access JWT verified against
+`OIDC_ISSUER`/`OIDC_AUDIENCE` and the configured or discovered JWKS. OIDC
+tokens must carry the `announcement` role (or the wildcard `admin` role); roles
+come from `OIDC_ROLE_CLAIM` (default `roles`), are mapped through
+`OIDC_ROLE_MAP`, and are merged with `OIDC_DEFAULT_ROLES`. Invalid credentials
+return `401 unauthorized`; valid tokens lacking the role return `403
+forbidden`; when neither `ADMIN_TOKEN` nor OIDC is configured routes return
+`503 auth_unconfigured`. Successful admin responses include `Cache-Control:
+no-store`; single-resource and mutation responses carry `ETag: "<revision>"`.
 
 | Method   | Path                                    | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | -------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -119,9 +131,12 @@ Stored statuses are `draft`, `published` and `withdrawn`. Wire status projects
 request time. `revision` is bumped by content replacements, publish and
 withdraw; `notify_revision` is independent and stable for clients' read state.
 
-Audit actor selection: `X-Axl-Operator` header, else the optional top-level
-`operator` body helper (stripped before strict document validation), else
-`admin`. Unknown body fields are always rejected with `400 validation_failed`.
+Audit actor selection: for OIDC-authenticated requests, the token's `email`
+(falling back to `sub`) is always used and `X-Axl-Operator` / body `operator`
+are ignored. For the static `ADMIN_TOKEN`, the `X-Axl-Operator` header, else
+the optional top-level `operator` body helper (stripped before strict document
+validation), else `admin`. Unknown body fields are always rejected with `400
+validation_failed`.
 Every mutating operation writes an `announcement_audit` row with `action`,
 `actor`, `before`/`after` snapshots, `request_id` (`X-Request-ID`) and
 `created_at`. There is no public audit-list route (not defined by the
@@ -131,8 +146,35 @@ future admin tooling.
 Shared error envelope: `{"error":{"code","message","request_id"}}`. Error codes
 used here include `validation_failed`, `invalid_client_context`,
 `if_match_required`, `revision_conflict`, `announcement_not_draft`,
-`announcement_not_published`, `not_found`, `unauthorized` and
+`announcement_not_published`, `not_found`, `unauthorized`, `forbidden` and
 `auth_unconfigured`.
+
+### OIDC and Cloudflare Access
+
+Configure `OIDC_ISSUER`, `OIDC_AUDIENCE` and either `OIDC_JWKS_URL` or discovery
+to accept OIDC bearer tokens alongside `ADMIN_TOKEN`. Accepted JWT algorithms
+are `RS256`, `RS384`, `RS512`, `ES256`, `ES384` and `EdDSA`; `none` and HMAC
+tokens are rejected.
+
+Cloudflare Access example:
+
+```dotenv
+OIDC_ISSUER=https://<team>.cloudflareaccess.com
+OIDC_JWKS_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+OIDC_AUDIENCE=<Access application AUD tag>
+# Either grant the role to every authenticated Access user:
+OIDC_DEFAULT_ROLES=announcement
+# or map an Access role/group claim:
+# OIDC_ROLE_CLAIM=roles
+# OIDC_ROLE_MAP={"announcement-editors":"announcement"}
+```
+
+AxoAdmin should forward the operator's Access JWT as `Authorization: Bearer
+<token>` (for example from `Cf-Access-Jwt-Assertion`) so audit records capture
+the operator's email, or use the static `ADMIN_TOKEN` service token when acting
+without a user identity. Keep `ADMIN_TOKEN` configured as a fallback if service
+callers still rely on it; when an OIDC identity is present, `X-Axl-Operator`
+and body `operator` are ignored.
 
 ### Validation summary
 

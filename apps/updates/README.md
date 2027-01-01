@@ -21,34 +21,52 @@ SERVICE_NAME=axl-updates UPDATES_HTTP_ADDR=:8082 go run ./cmd/updates
 
 ### Environment variables
 
-| Variable                                                                                        | Default                               | Notes                                                                                                                                                                                     |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVICE_NAME`                                                                                  | `axl-updates`                         | servicekit service name                                                                                                                                                                   |
-| `UPDATES_HTTP_ADDR` / `HTTP_ADDR`                                                               | `:8082`                               | `UPDATES_HTTP_ADDR` takes precedence                                                                                                                                                      |
-| `INTERNAL_ADDR`                                                                                 | `:9092`                               | internal metrics listener; set to empty to disable                                                                                                                                        |
-| `DATABASE_URL`                                                                                  | empty                                 | PostgreSQL DSN; when empty an in-memory store is used and a warning is logged                                                                                                             |
-| `ADMIN_TOKEN`                                                                                   | empty                                 | bearer token protecting legacy `/api/admin/*` and v1 `/v1/admin/*`                                                                                                                        |
-| `INTERNAL_SERVICE_TOKEN`                                                                        | empty                                 | bearer token protecting inbound `/internal/*` and sent to the assets service; when unset inbound internal routes return `503 service_auth_unconfigured`                                   |
-| `ASSETS_INTERNAL_URL`                                                                           | `http://127.0.0.1:8083`               | assets service base URL; explicitly set to empty to disable (stage/prune tasks fail with a clear error, notifications are skipped)                                                        |
-| `GITHUB_WEBHOOK_SECRET`                                                                         | empty                                 | GitHub webhook HMAC secret (`X-Hub-Signature-256`)                                                                                                                                        |
-| `WEBHOOK_SECRET`                                                                                | falls back to `GITHUB_WEBHOOK_SECRET` | legacy webhook HMAC secret                                                                                                                                                                |
-| `WEBHOOK_MAX_AGE_SECONDS`                                                                       | `300`                                 | accepted legacy webhook timestamp skew                                                                                                                                                    |
-| `UPDATES_WEBHOOK_REPO`                                                                          | `Axolotl-Launcher/Axolotl`            | GitHub payloads from other `repository.full_name` values are ignored with `202`; empty payload repositories are allowed                                                                   |
-| `GITHUB_REPO`                                                                                   | `Axolotl-Launcher/Axolotl`            | repository used for `url_github`                                                                                                                                                          |
-| `GITHUB_TOKEN`                                                                                  | empty                                 | optional bearer token used when fetching `.sig` assets                                                                                                                                    |
-| `UPDATES_BETA_TAG_REGEX`                                                                        | `(?i)(^                               | [.-])beta([.-]                                                                                                                                                                            | $)` | prerelease tag pattern for `beta`   |
-| `UPDATES_CANARY_TAG_REGEX`                                                                      | `(?i)(^                               | [.-])(canary\|alpha\|rc)([.-]                                                                                                                                                             | $)` | prerelease tag pattern for `canary` |
-| `UPDATES_APPROVED_PRERELEASE`                                                                   | empty                                 | comma-separated tags/versions accepted as `beta` even without a matching pattern                                                                                                          |
-| `UPDATES_TASK_POLL_INTERVAL`                                                                    | `2s`                                  | publisher worker poll interval (Go duration)                                                                                                                                              |
-| `UPDATES_HELP_URL`                                                                              | empty                                 | repair `help_url` / `manual_download_url` in the v1 check `repair` block                                                                                                                  |
-| `PUBLIC_DIST_BASE_URL`                                                                          | `https://dist.axlmc.org`              | download origin; artifact URLs are `<base>/dist/<version>/<filename>` (`https://dist.axlmc.org/dist/...`). A base already ending in `/dist` is accepted as-is for backwards compatibility |
-| `MIRRORS_PUBLIC_BASE_URL`                                                                       | empty                                 | when set, `download_resolve_url` = `<base>/v1/downloads/resolve?artifact_id=<id>`                                                                                                         |
-| `LATEST_CACHE_SECONDS`                                                                          | `30`                                  | `s-maxage` / CDN max-age for legacy `/latest`                                                                                                                                             |
-| `LATEST_CDN_HEADER_CACHE_KEY`                                                                   | `false`                               | whether `X-Axolotl-*` header requests use the CDN cache policy                                                                                                                            |
-| `LOG_LEVEL`, `SERVICE_VERSION`, `TRUSTED_PROXY_CIDRS`, `REQUEST_TIMEOUT`, `MAX_BODY_BYTES`, ... | servicekit defaults                   | see `packages/go/servicekit/README.md`                                                                                                                                                    |
+| Variable                                                                                                  | Default                               | Notes                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_NAME`                                                                                            | `axl-updates`                         | servicekit service name                                                                                                                                                                   |
+| `UPDATES_HTTP_ADDR` / `HTTP_ADDR`                                                                         | `:8082`                               | `UPDATES_HTTP_ADDR` takes precedence                                                                                                                                                      |
+| `INTERNAL_ADDR`                                                                                           | `:9092`                               | internal metrics listener; set to empty to disable                                                                                                                                        |
+| `DATABASE_URL`                                                                                            | empty                                 | PostgreSQL DSN; when empty an in-memory store is used and a warning is logged                                                                                                             |
+| `ADMIN_TOKEN`                                                                                             | empty                                 | static break-glass admin bearer token (full admin) for legacy `/api/admin/*` and v1 `/v1/admin/*`; when unset and OIDC is disabled those routes return `503 admin_auth_unconfigured`      |
+| `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL`, `OIDC_ROLE_CLAIM`, `OIDC_ROLE_MAP`, `OIDC_DEFAULT_ROLES` | empty                                 | optional OIDC access-token authorization for admin routes; all require `release` role (or `admin`) via `servicekit.RequireRoles`; see `packages/go/servicekit/README.md`                  |
+| `INTERNAL_SERVICE_TOKEN`                                                                                  | empty                                 | bearer token protecting inbound `/internal/*` and sent to the assets service; when unset inbound internal routes return `503 service_auth_unconfigured`                                   |
+| `ASSETS_INTERNAL_URL`                                                                                     | `http://127.0.0.1:8083`               | assets service base URL; explicitly set to empty to disable (stage/prune tasks fail with a clear error, notifications are skipped)                                                        |
+| `GITHUB_WEBHOOK_SECRET`                                                                                   | empty                                 | GitHub webhook HMAC secret (`X-Hub-Signature-256`)                                                                                                                                        |
+| `WEBHOOK_SECRET`                                                                                          | falls back to `GITHUB_WEBHOOK_SECRET` | legacy webhook HMAC secret                                                                                                                                                                |
+| `WEBHOOK_MAX_AGE_SECONDS`                                                                                 | `300`                                 | accepted legacy webhook timestamp skew                                                                                                                                                    |
+| `UPDATES_WEBHOOK_REPO`                                                                                    | `Axolotl-Launcher/Axolotl`            | GitHub payloads from other `repository.full_name` values are ignored with `202`; empty payload repositories are allowed                                                                   |
+| `GITHUB_REPO`                                                                                             | `Axolotl-Launcher/Axolotl`            | repository used for `url_github`                                                                                                                                                          |
+| `GITHUB_TOKEN`                                                                                            | empty                                 | optional bearer token used when fetching `.sig` assets                                                                                                                                    |
+| `UPDATES_BETA_TAG_REGEX`                                                                                  | `(?i)(^                               | [.-])beta([.-]                                                                                                                                                                            | $)` | prerelease tag pattern for `beta`   |
+| `UPDATES_CANARY_TAG_REGEX`                                                                                | `(?i)(^                               | [.-])(canary\|alpha\|rc)([.-]                                                                                                                                                             | $)` | prerelease tag pattern for `canary` |
+| `UPDATES_APPROVED_PRERELEASE`                                                                             | empty                                 | comma-separated tags/versions accepted as `beta` even without a matching pattern                                                                                                          |
+| `UPDATES_TASK_POLL_INTERVAL`                                                                              | `2s`                                  | publisher worker poll interval (Go duration)                                                                                                                                              |
+| `UPDATES_HELP_URL`                                                                                        | empty                                 | repair `help_url` / `manual_download_url` in the v1 check `repair` block                                                                                                                  |
+| `PUBLIC_DIST_BASE_URL`                                                                                    | `https://dist.axlmc.org`              | download origin; artifact URLs are `<base>/dist/<version>/<filename>` (`https://dist.axlmc.org/dist/...`). A base already ending in `/dist` is accepted as-is for backwards compatibility |
+| `MIRRORS_PUBLIC_BASE_URL`                                                                                 | empty                                 | when set, `download_resolve_url` = `<base>/v1/downloads/resolve?artifact_id=<id>`                                                                                                         |
+| `LATEST_CACHE_SECONDS`                                                                                    | `30`                                  | `s-maxage` / CDN max-age for legacy `/latest`                                                                                                                                             |
+| `LATEST_CDN_HEADER_CACHE_KEY`                                                                             | `false`                               | whether `X-Axolotl-*` header requests use the CDN cache policy                                                                                                                            |
+| `LOG_LEVEL`, `SERVICE_VERSION`, `TRUSTED_PROXY_CIDRS`, `REQUEST_TIMEOUT`, `MAX_BODY_BYTES`, ...           | servicekit defaults                   | see `packages/go/servicekit/README.md`                                                                                                                                                    |
 
 Never hardcode secrets; `ADMIN_TOKEN`, `INTERNAL_SERVICE_TOKEN`, webhook
 secrets and `DATABASE_URL` are read from the environment only.
+
+Admin RFC: every `/api/admin/*` and `/v1/admin/*` route requires the `release`
+role through `servicekit.RequireRoles("release")`. A valid OIDC access token
+with mapped/claimed role `release` (or `admin`) is accepted; the static
+`ADMIN_TOKEN` remains a break-glass full-admin fallback. When neither is
+configured, v1 routes return `503 admin_auth_unconfigured` and legacy routes
+keep `503 auth_not_configured`. Invalid OIDC tokens return `401 unauthorized`
+(legacy routes keep `401 invalid_admin_token`); valid tokens without `release`
+return `403 forbidden`. For Cloudflare Access set `OIDC_ISSUER=https://<team>.cloudflareaccess.com`,
+`OIDC_AUDIENCE=<Access app AUD tag>`,
+`OIDC_JWKS_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`,
+and either map Access groups via `OIDC_ROLE_MAP`
+(e.g. `{"Axolotl-Release":["release"]}`) or set `OIDC_DEFAULT_ROLES=release`
+when the Access app itself restricts membership. Audit operators use
+`servicekit.Operator(c)` (OIDC email, fallback `sub`) when present; static
+tokens keep the existing `X-Axl-Operator`/body operator/default handling.
+Internal `/internal/*` stays `INTERNAL_SERVICE_TOKEN`, webhooks stay HMAC.
 
 ### Migrations
 
@@ -144,7 +162,8 @@ every task and before the publish transition; if it was revoked, no further
 tasks run and the publish transition fails safely. Completing a task only
 updates the task row and never changes a revoked version.
 
-`POST /v1/admin/tasks/{id}/retry` (`ADMIN_TOKEN`, `X-Axl-Operator`, audited as
+`POST /v1/admin/tasks/{id}/retry` (`release` role via OIDC or static
+`ADMIN_TOKEN` fallback; `X-Axl-Operator` or OIDC operator; audited as
 `task_retry`) resets a `failed` task to `pending` while keeping its `attempts`
 count and clearing `last_error`/`finished_at`; only tasks of `pending` versions
 are retryable (`409 task_not_retryable`, `409 version_not_pending`).
@@ -304,16 +323,19 @@ are mounted on the service HTTP listener.
 
 ### Publisher admin endpoints
 
-- `GET /v1/admin/versions/{version}/tasks` (`ADMIN_TOKEN`) ->
+- `GET /v1/admin/versions/{version}/tasks` (`release` role via OIDC or static
+  `ADMIN_TOKEN`) ->
   `{"tasks":[{id,version,plugin,position,required,state,attempts,last_error,
   log,created_at,updated_at,finished_at?}]}`.
-- `GET /v1/admin/versions/{version}/readiness` (`ADMIN_TOKEN`) ->
+- `GET /v1/admin/versions/{version}/readiness` (`release` role via OIDC or
+  static `ADMIN_TOKEN`) ->
   `{version,status,ready,required_tasks,required_succeeded,tasks,platforms:{
   <platform>:{artifacts,ready_artifacts,ready}}}`. Overall `ready` requires all
   required tasks succeeded and every represented platform having at least one
   ready artifact; per-platform `ready` means at least one ready artifact.
-- `POST /v1/admin/tasks/{id}/retry` (`ADMIN_TOKEN`, `X-Axl-Operator`, audited
-  `task_retry`) — see pipeline section.
+- `POST /v1/admin/tasks/{id}/retry` (`release` role via OIDC or static
+  `ADMIN_TOKEN`, `X-Axl-Operator` or OIDC operator, audited `task_retry`) — see
+  pipeline section.
 - `GET /v1/admin/versions/{version}` detail additively includes `tasks` and
   `readiness` alongside the previous detail fields. `GET /v1/admin/versions`
   list items keep the contract `VersionSummary` fields (`channels` included);
@@ -396,8 +418,9 @@ Legacy public:
 - `GET/HEAD /api/downloads/latest` and `/api/downloads/:version` plus
   `OPTIONS /api/downloads/*` -> 200 empty. Channel default `release`
   (`release|beta`); `include_updater`/`include_revoked` true only for
-  case-insensitive literal `true`. `include_revoked=true` requires
-  `ADMIN_TOKEN` (401 `invalid_admin_token`, 503 `auth_not_configured`); latest
+  case-insensitive literal `true`. `include_revoked=true` requires the
+  `release` role via OIDC or static `ADMIN_TOKEN` (401 `invalid_admin_token`,
+  503 `auth_not_configured`, 403 `forbidden`); latest
   still selects published only; `:version` allows revoked only with auth +
   flag. Filters exclude non-public, `signature` kind, updater unless included
   and invalid metadata. Ordering: platform `windows` < `macos` < `linux`, kind
@@ -406,9 +429,9 @@ Legacy public:
   JSON; `Cache-Control: no-cache, max-age=0, must-revalidate`; CORS headers.
   `downloads` is always `[]`.
 
-Legacy admin (`Authorization: Bearer <ADMIN_TOKEN>`, constant-time compare;
-missing config `503 auth_not_configured`, wrong token `401
-invalid_admin_token`):
+Legacy admin (`Authorization: Bearer <token>`; OIDC `release` role or static
+`ADMIN_TOKEN` fallback; missing config `503 auth_not_configured`, wrong token
+`401 invalid_admin_token`, valid OIDC token without role `403 forbidden`):
 
 - Body empty or JSON object with optional `operator` (default `admin`, trimmed
   1..128 runes) and `reason` (string); invalid -> `400
@@ -436,10 +459,12 @@ invalid_admin_token`):
   `limit` 1..1000).
 - `GET/ANY /api/admin/stats*` -> `501 not_implemented` stub (M6).
 
-v1 admin (`ADMIN_TOKEN` via `servicekit.AdminAuth` until OIDC RBAC; operator
-`X-Axl-Operator` default `admin`; all mutations audited; `If-Match` required
-for mutations, missing -> `400 if_match_required`, mismatch -> `409
-revision_conflict` with `error.details.current_revision`):
+v1 admin (`servicekit.RequireRoles("release")`: OIDC `release`/`admin` role or
+static `ADMIN_TOKEN` fallback; operator prefers `servicekit.Operator(c)` (OIDC
+email fallback `sub`) when present, else `X-Axl-Operator` default `admin`; all
+mutations audited; `If-Match` required for mutations, missing -> `400
+if_match_required`, mismatch -> `409 revision_conflict` with
+`error.details.current_revision`):
 
 - `GET /v1/admin/versions` — filters `version`, `channel`, `platform`,
   `status`, `limit` (1..100 default 20), `cursor`; ordered SemVer descending;

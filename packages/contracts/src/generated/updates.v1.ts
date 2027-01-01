@@ -42,6 +42,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List legacy version documents
+         * @description Legacy compatibility endpoint returning every catalog version with its artifacts ordered by SemVer descending.
+         */
+        get: operations["listLegacyVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a legacy version document
+         * @description Legacy compatibility endpoint returning one version and its artifacts.
+         */
+        get: operations["getLegacyVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/downloads/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List downloads for the latest published version
+         * @description Legacy download catalog for the highest published release or beta version that yields at least one downloadable artifact. Responds `204` when no suitable version exists. `include_revoked=true` requires an admin bearer token.
+         */
+        get: operations["getLegacyDownloadLatest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/downloads/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List downloads for a published version
+         * @description Legacy download catalog for a published version. Revoked versions are only returned when `include_revoked=true` with an admin bearer token.
+         */
+        get: operations["getLegacyDownloadVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/updates/check": {
         parameters: {
             query?: never;
@@ -102,6 +188,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/versions/{version}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a version through the legacy admin API
+         * @description Legacy administration endpoint marking a version as revoked and recording an audit entry. Accepts the static admin bearer token or an OIDC access token carrying the `release` role.
+         */
+        post: operations["legacyAdminRevokeVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a revoked version through the legacy admin API
+         * @description Legacy administration endpoint restoring a revoked version to published status when its artifacts validate. Accepts the static admin bearer token or an OIDC access token carrying the `release` role.
+         */
+        post: operations["legacyAdminRestoreVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/versions/{version}/force-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set force-update on a version through the legacy admin API
+         * @description Legacy administration endpoint enabling or disabling forced updates on a published or revoked version. Accepts the static admin bearer token or an OIDC access token carrying the `release` role.
+         */
+        patch: operations["legacyAdminForceUpdateVersion"];
+        trace?: never;
+    };
+    "/api/admin/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a version through the legacy admin API
+         * @description Legacy administration endpoint deleting a version and recording an audit entry. Accepts the static admin bearer token or an OIDC access token carrying the `release` role.
+         */
+        delete: operations["legacyAdminDeleteVersion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/versions/{version}/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clean up a deleted version through the legacy admin API
+         * @description Legacy administration endpoint idempotently acknowledging cleanup for a version that no longer exists in the catalog. Accepts the static admin bearer token or an OIDC access token carrying the `release` role.
+         */
+        post: operations["legacyAdminCleanupVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List legacy administration audit logs
+         * @description Legacy administration endpoint returning audit log entries newest first. Accepts the static admin bearer token or an OIDC access token carrying the `release` role.
+         */
+        get: operations["legacyAdminListAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Legacy statistics stub
+         * @description Legacy administration statistics endpoint. Statistics are not yet implemented and always respond `501 not_implemented`. Accepts the static admin bearer token or an OIDC access token carrying the `release` role.
+         */
+        get: operations["legacyAdminStatsStub"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/versions": {
         parameters: {
             query?: never;
@@ -111,13 +352,13 @@ export interface paths {
         };
         /**
          * List versions for administration
-         * @description Lists release catalog versions in every status with cursor pagination. Requires an admin bearer token with a versions read or authoring role.
+         * @description Lists release catalog versions in every status with cursor pagination. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         get: operations["adminListVersions"];
         put?: never;
         /**
          * Create a draft version
-         * @description Creates a new release catalog version in `draft` status with revision 1. Requires an admin bearer token with a versions authoring role.
+         * @description Creates a new release catalog version in `draft` status with revision 1. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         post: operations["adminCreateVersion"];
         delete?: never;
@@ -138,7 +379,7 @@ export interface paths {
         };
         /**
          * Get a version for administration
-         * @description Returns the version summary including artifacts and the current revision.
+         * @description Returns the full version detail including artifacts, rollout plans, release tasks, readiness and the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         get: operations["adminGetVersion"];
         put?: never;
@@ -148,9 +389,78 @@ export interface paths {
         head?: never;
         /**
          * Update a version
-         * @description Updates the supplied fields of a version and increments its revision. The version string itself is immutable. Requires `If-Match` to match the current revision.
+         * @description Updates the supplied fields of a version and increments its revision. The version string itself is immutable. Requires `If-Match` to match the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         patch: operations["adminUpdateVersion"];
+        trace?: never;
+    };
+    "/v1/admin/versions/{version}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string, for example `1.9.4`. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List release tasks for a version
+         * @description Returns the asynchronous release pipeline tasks for a version in position order. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
+         */
+        get: operations["adminListVersionTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/versions/{version}/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string, for example `1.9.4`. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get release readiness for a version
+         * @description Returns task and per-platform artifact readiness for the version. The version is ready only when every required task succeeded and every represented platform has at least one ready artifact. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
+         */
+        get: operations["adminGetVersionReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tasks/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Release task identifier. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry a failed release task
+         * @description Resets a failed release task to `pending` so the release publisher worker can run it again, and records an audited `task_retry` entry. Only failed tasks of versions in `pending` status can be retried. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
+         */
+        post: operations["adminRetryReleaseTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/admin/versions/{version}/plans": {
@@ -165,7 +475,7 @@ export interface paths {
         };
         /**
          * List rollout plans for a version
-         * @description Lists the rollout plan of every channel/platform/package-kind tuple configured for the version.
+         * @description Lists the rollout plan of every channel/platform/package-kind tuple configured for the version. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         get: operations["adminListVersionPlans"];
         put?: never;
@@ -195,7 +505,7 @@ export interface paths {
         get?: never;
         /**
          * Create or replace a rollout plan
-         * @description Creates or replaces the rollout plan for one version/channel/platform/ package-kind tuple. `priority_rate_bp` must be greater than or equal to `normal_rate_bp` (both are basis points between 0 and 10000). Rollout is monotonic: bucket assignment is stable per `install_id`, so raising a rate only adds clients and never removes clients that were already selected. Requires `If-Match` to match the current version revision.
+         * @description Creates or replaces the rollout plan for one version/channel/platform/ package-kind tuple. `priority_rate_bp` must be greater than or equal to `normal_rate_bp` (both are basis points between 0 and 10000). Rollout is monotonic: bucket assignment is stable per `install_id`, so raising a rate only adds clients and never removes clients that were already selected. Requires `If-Match` to match the current version revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         put: operations["adminPutVersionPlan"];
         post?: never;
@@ -219,9 +529,29 @@ export interface paths {
         put?: never;
         /**
          * Revoke a version
-         * @description Marks the version as `revoked` and stops recommending it. Revocation is terminal for the version string. Requires `If-Match` to match the current revision.
+         * @description Marks the version as `revoked` and stops recommending it. Revocation is terminal for the version string. Requires `If-Match` to match the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         post: operations["adminRevokeVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/min-supported": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List minimum-supported version rules
+         * @description Lists every minimum-supported version rule ordered by channel, target and package kind. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
+         */
+        get: operations["adminListMinSupported"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -243,9 +573,36 @@ export interface paths {
         get?: never;
         /**
          * Set the minimum supported version for a channel and target
-         * @description Creates or replaces the minimum-supported version rule. Clients below `min_version` are told that an upgrade is required. Requires `If-Match` to match the current rule revision; use `"0"` when creating a rule that does not exist yet.
+         * @description Creates or replaces the minimum-supported version rule. Clients below `min_version` are told that an upgrade is required. Requires `If-Match` to match the current rule revision; use `"0"` when creating a rule that does not exist yet. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
          */
         put: operations["adminPutMinSupported"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/min-supported/{channel}/{platform}/{package_kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Release channel of the minimum-supported rule. */
+                channel: components["schemas"]["UpdateChannel"];
+                /** @description Platform of the minimum-supported rule. */
+                platform: components["schemas"]["UpdatePlatform"];
+                /** @description Package kind the rule applies to, for example `installer`. */
+                package_kind: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the minimum supported version for a channel, platform and package kind
+         * @description Creates or replaces the minimum-supported version rule for a specific package kind. Clients below `min_version` are told that an upgrade is required. Requires `If-Match` to match the current rule revision; use `"0"` when creating a rule that does not exist yet. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `release` role.
+         */
+        put: operations["adminPutMinSupportedPackageKind"];
         post?: never;
         delete?: never;
         options?: never;
@@ -267,6 +624,26 @@ export interface paths {
          * @description Receives GitHub release events verified with the HMAC-SHA256 signature in `X-Hub-Signature-256` over the raw request body. Unrecognized events are acknowledged and ignored. A recognized release becomes a draft version: a non-prerelease SemVer tag creates a release draft, while a prerelease or an authorized tag rule creates a beta or canary draft.
          */
         post: operations["receiveGithubWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webhook/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a legacy signed release webhook
+         * @description Legacy release ingestion endpoint. Verifies `X-Webhook-Timestamp` and the HMAC-SHA256 `X-Webhook-Signature` over `timestamp + "." + rawBody` using `WEBHOOK_SECRET` (or `GITHUB_WEBHOOK_SECRET`). Drafts, ignored versions and duplicates are acknowledged with `202`; a recognized release creates a pending version with release tasks. Optionally maps explicit artifact metadata from `catalog`.
+         */
+        post: operations["receiveLegacyReleaseWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -601,6 +978,148 @@ export interface components {
             /** @description Artifacts attached to the version. */
             artifacts: components["schemas"]["ArtifactSummary"][];
         };
+        /**
+         * @description Lifecycle state of a release pipeline task.
+         * @enum {string}
+         */
+        ReleaseTaskState: "pending" | "running" | "succeeded" | "failed";
+        /** @description Asynchronous release pipeline task attached to a version. */
+        ReleaseTask: {
+            /** @description Stable release task identifier. */
+            id: string;
+            /**
+             * @description Version the task belongs to.
+             * @example 1.9.4
+             */
+            version: string;
+            /**
+             * @description Task plugin name, for example `assets.stage`, `artifact.verify` or `assets.prune`.
+             * @example assets.stage
+             */
+            plugin: string;
+            /** @description Execution order of the task within the version pipeline. */
+            position: number;
+            /** @description Whether the task must succeed for the version to be ready. */
+            required: boolean;
+            state: components["schemas"]["ReleaseTaskState"];
+            /** @description Number of execution attempts started for the task. */
+            attempts: number;
+            /** @description Last error message recorded for the task; empty when none. */
+            last_error: string;
+            /** @description Captured task log output. */
+            log: string;
+            /**
+             * Format: date-time
+             * @description Time the task was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Time the task was last updated.
+             */
+            updated_at: string;
+            /**
+             * Format: date-time
+             * @description Time the task finished; omitted while the task has not finished.
+             */
+            finished_at?: string;
+        };
+        /** @description Release tasks of a version. */
+        ReleaseTaskList: {
+            /** @description Release tasks ordered by position. */
+            tasks: components["schemas"]["ReleaseTask"][];
+        };
+        /** @description Artifact readiness summary for one platform. */
+        PlatformReadiness: {
+            /** @description Number of artifacts represented for the platform. */
+            artifacts: number;
+            /** @description Number of artifacts marked ready for the platform. */
+            ready_artifacts: number;
+            /** @description True when at least one artifact for the platform is ready. */
+            ready: boolean;
+        };
+        /** @description Task and per-platform artifact readiness summary for a version. */
+        VersionReadiness: {
+            /**
+             * @description Normalized SemVer version string.
+             * @example 1.9.4
+             */
+            version: string;
+            status: components["schemas"]["VersionStatus"];
+            /** @description True when every required task succeeded and every represented platform has at least one ready artifact. */
+            ready: boolean;
+            /** @description Number of required tasks for the version. */
+            required_tasks: number;
+            /** @description Number of required tasks that succeeded. */
+            required_succeeded: number;
+            /** @description Release tasks ordered by position. */
+            tasks: components["schemas"]["ReleaseTask"][];
+            /** @description Readiness summary keyed by platform identifier. */
+            platforms: {
+                [key: string]: components["schemas"]["PlatformReadiness"];
+            };
+        };
+        /** @description Full release catalog version detail returned by the administration endpoint. */
+        VersionDetail: {
+            /**
+             * @description Normalized SemVer version string.
+             * @example 1.9.4
+             */
+            version: string;
+            /** @description Release title. */
+            title: string;
+            /** @description Release notes in Markdown. */
+            notes: string;
+            status: components["schemas"]["VersionStatus"];
+            /** @description Whether clients are forced to update to this version. */
+            force_update: boolean;
+            /** @description Optional minimum version clients may update from; null when unrestricted. */
+            minimum_version: string | null;
+            /** @description Release channels the version belongs to. */
+            channels: components["schemas"]["UpdateChannel"][];
+            /**
+             * Format: date-time
+             * @description Time of publication; null while the version is a draft or pending.
+             */
+            published_at: string | null;
+            /**
+             * Format: date-time
+             * @description Time of revocation; null when the version has not been revoked.
+             */
+            revoked_at: string | null;
+            /** @description Monotonic document revision used for optimistic concurrency (`If-Match`). */
+            revision: number;
+            /** @description Artifacts attached to the version. */
+            artifacts: components["schemas"]["ArtifactSummary"][];
+            /** @description Rollout plans configured for the version. */
+            plans: components["schemas"]["ChannelPlan"][];
+            /**
+             * Format: date-time
+             * @description Time the version was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Time the version was last updated.
+             */
+            updated_at: string;
+            /** @description Optional operator reason recorded when the version was revoked. */
+            revoke_reason?: string;
+            /** @description Optional revocation notice title shown to clients. */
+            revocation_title?: string;
+            /** @description Optional revocation impact description shown to clients. */
+            revocation_impact?: string;
+            /** @description Optional revocation remediation guidance shown to clients. */
+            revocation_remediation?: string;
+            /**
+             * Format: uri
+             * @description Optional advisory URL included in revocation notices.
+             */
+            revocation_advisory_url?: string;
+            /** @description Release pipeline tasks; omitted when the version has no tasks. */
+            tasks?: components["schemas"]["ReleaseTask"][];
+            readiness: components["schemas"]["VersionReadiness"];
+        };
         /** @description Cursor-paginated version list for administrators. */
         VersionPage: {
             items: components["schemas"]["VersionSummary"][];
@@ -717,6 +1236,83 @@ export interface components {
              * @description Time of the last rule update.
              */
             updated_at: string;
+            /**
+             * @description Package kind the rule applies to; omitted when the rule applies to every package kind (`*`).
+             * @example installer
+             */
+            package_kind?: string;
+        };
+        /** @description All minimum-supported version rules stored by the service. */
+        MinSupportedRuleList: {
+            /** @description Rules ordered by channel, target and package kind. */
+            rules: components["schemas"]["MinSupportedRule"][];
+        };
+        /** @description Legacy release webhook JSON payload. Unknown fields are ignored and the raw body is authenticated by timestamp and HMAC-SHA256 signature. */
+        LegacyWebhookPayload: {
+            /** @description Optional caller-supplied event identifier. */
+            event_id?: string;
+            /**
+             * @description Normalized SemVer version; inferred from `tag` when omitted.
+             * @example 1.9.4
+             */
+            version?: string;
+            /** @description Git tag; must equal `version` or `v` + `version`. Defaults to `v` + `version`. */
+            tag?: string;
+            channel?: components["schemas"]["UpdateChannel"];
+            /** @description Whether clients are forced to update to the ingested version. */
+            force_update?: boolean;
+            /** @description Release metadata embedded in the webhook payload. */
+            release: {
+                /**
+                 * Format: int64
+                 * @description Positive release identifier used for deduplication.
+                 */
+                id: number;
+                /** @description Git tag of the release; must match `tag` when present. */
+                tag_name?: string;
+                /** @description Release title; defaults to `Axolotl <version>`. */
+                name?: string;
+                /** @description Release notes. */
+                body?: string;
+                /**
+                 * Format: date-time
+                 * @description Optional release publication timestamp.
+                 */
+                published_at?: string;
+                /** @description Draft releases are acknowledged and ignored. */
+                draft?: boolean;
+                /** @description GitHub-style release assets used for automatic artifact classification. */
+                assets?: ({
+                    name?: string;
+                    /** Format: int64 */
+                    size?: number;
+                    /** Format: uri */
+                    browser_download_url?: string;
+                    content_type?: string;
+                    digest?: string;
+                } & {
+                    [key: string]: unknown;
+                })[];
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description Optional explicit artifact catalog overriding automatic asset classification. */
+            catalog?: {
+                /** @description Version the catalog applies to; mismatches fall back to asset classification. */
+                version?: string;
+                /** @description Optional catalog files with `filename`, nullable `size`, `sha256` and `downloadUrl`. */
+                files?: {
+                    [key: string]: unknown;
+                }[];
+                /** @description Optional catalog artifacts with `filename`, `kind`, `platform`, `architecture`, `targetPlatforms` / `target_platforms`, `signatureFilename` / `signature_filename`, `variant`, `display_name`, `sort_order` and `is_public`. */
+                artifacts?: {
+                    [key: string]: unknown;
+                }[];
+            } & {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
         };
         /** @description Raw GitHub webhook JSON payload; validated against the HMAC-SHA256 signature. */
         GithubWebhookPayload: {
@@ -731,15 +1327,279 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** @description Acknowledgement of an accepted GitHub webhook delivery. */
+        /** @description Acknowledgement of a release webhook delivery (GitHub or legacy). */
         GithubWebhookAccepted: {
             /**
-             * @description Always `accepted`.
+             * @description Ingestion outcome: `accepted` created a pending version with release tasks, `duplicate` matched an existing release without creating new tasks, and `ignored` reports an event that does not create a release.
              * @enum {string}
              */
-            status: "accepted";
-            /** @description GitHub delivery identifier from `X-GitHub-Delivery`. */
+            status: "accepted" | "duplicate" | "ignored";
+            /**
+             * @description Version string for `accepted` and `duplicate` outcomes.
+             * @example 1.9.4
+             */
+            version?: string;
+            /**
+             * Format: int64
+             * @description Release identifier recorded for an `accepted` release.
+             */
+            release_id?: number;
+            /**
+             * @description Machine-readable reason for an `ignored` outcome.
+             * @example draft
+             * @example unrecognized_tag
+             * @example no_artifacts
+             */
+            reason?: string;
+            /** @description Optional GitHub delivery identifier retained for compatibility. */
             delivery_id?: string;
+        };
+        /**
+         * @description Legacy launcher channel selector.
+         * @enum {string}
+         */
+        LegacyUpdateChannel: "release" | "beta";
+        /** @description Legacy artifact document embedded in version responses. */
+        LegacyArtifact: {
+            /** @description Legacy platform identifier, for example `windows` or `macos`. */
+            platform: string;
+            /** @description Legacy updater target identifiers. */
+            target_platforms: string[];
+            /** @description CPU architecture identifier. */
+            architecture: string;
+            /** @description Artifact kind. */
+            kind: string;
+            /** @description Artifact variant label. */
+            variant: string;
+            /** @description Display name of the artifact. */
+            display_name: string;
+            /** @description Sort order within the version. */
+            sort_order: number;
+            /** @description Whether the artifact is public. */
+            is_public: boolean;
+            /** @description File name of the artifact. */
+            filename: string;
+            /** @description Path relative to the distribution root. */
+            relative_path: string;
+            /**
+             * Format: int64
+             * @description Size of the artifact in bytes.
+             */
+            size: number;
+            /** @description SHA-256 digest of the artifact. */
+            sha256: string;
+            /** @description Updater signature; null when not available. */
+            signature: string | null;
+            /** @description Companion signature file name; null when not available. */
+            signature_filename: string | null;
+            /** @description Content type served for the artifact. */
+            content_type: string;
+        };
+        /** @description Legacy version document returned by `/api/versions*`. */
+        LegacyVersion: {
+            /** @description Normalized SemVer version string. */
+            version: string;
+            channel: components["schemas"]["LegacyUpdateChannel"];
+            status: components["schemas"]["VersionStatus"];
+            /** @description Release notes. */
+            notes: string;
+            /** @description Source release tag; empty when unknown. */
+            release_tag: string;
+            /** @description Source release identifier as a string; empty when unknown. */
+            release_id: string;
+            /**
+             * Format: date-time
+             * @description Publication time; null while not published.
+             */
+            published_at: string | null;
+            /** @description Minimum version required to update; null when unrestricted. */
+            minimum_version: string | null;
+            /** @description Whether forced update is enabled. */
+            force_update: boolean;
+            artifacts: components["schemas"]["LegacyArtifact"][];
+        };
+        /** @description Legacy version list ordered by SemVer descending. */
+        LegacyVersionList: {
+            versions: components["schemas"]["LegacyVersion"][];
+        };
+        /** @description Legacy downloadable artifact entry. */
+        LegacyDownload: {
+            /** @description Stable artifact identifier. */
+            id: string;
+            /** @description Artifact kind. */
+            kind: string;
+            /** @description Legacy platform identifier. */
+            platform: string;
+            /** @description Legacy updater target identifiers. */
+            target_platforms: string[];
+            /** @description CPU architecture identifier. */
+            architecture: string;
+            /** @description Artifact variant label. */
+            variant: string;
+            /** @description Display label; display name when set, otherwise filename. */
+            label: string;
+            /** @description Display name of the artifact. */
+            display_name: string;
+            /** @description Sort order within the version. */
+            sort_order: number;
+            /** @description File name of the artifact. */
+            filename: string;
+            /**
+             * Format: uri
+             * @description Download URL for the artifact.
+             */
+            url: string;
+            /**
+             * Format: int64
+             * @description Size of the artifact in bytes.
+             */
+            size: number;
+            /** @description SHA-256 digest of the artifact. */
+            sha256: string;
+            /** @description Updater signature; null when not available. */
+            signature: string | null;
+            /** @description Companion signature file name; null when not available. */
+            signature_filename: string | null;
+        };
+        /** @description Legacy download catalog for one version. */
+        LegacyDownloadCatalog: {
+            /** @description Version of the catalog. */
+            version: string;
+            channel: components["schemas"]["LegacyUpdateChannel"];
+            status: components["schemas"]["VersionStatus"];
+            /**
+             * Format: date-time
+             * @description Publication time; null while not published.
+             */
+            published_at: string | null;
+            /** @description Whether forced update is enabled. */
+            force_update: boolean;
+            downloads: components["schemas"]["LegacyDownload"][];
+        };
+        /** @description Legacy admin request metadata; unknown fields are ignored. */
+        LegacyAdminRequest: {
+            /** @description Operator recorded in the audit log; defaults to `admin`. */
+            operator?: string;
+            /** @description Optional reason recorded in the audit log. */
+            reason?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Legacy revoke request metadata and optional revocation notice. */
+        LegacyRevokeRequest: {
+            /** @description Operator recorded in the audit log; defaults to `admin`. */
+            operator?: string;
+            /** @description Optional reason recorded in the audit log. */
+            reason?: string;
+            /** @description Optional revocation notice fields; all values must be strings. */
+            notice?: {
+                /** @description Revocation notice title. */
+                title?: string;
+                /** @description Revocation impact description. */
+                impact?: string;
+                /** @description Remediation guidance. */
+                remediation?: string;
+                /**
+                 * Format: uri
+                 * @description Advisory URL.
+                 */
+                advisory_url?: string;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Legacy force-update request body. */
+        LegacyForceUpdateRequest: {
+            /** @description Whether forced update should be enabled. */
+            force_update: boolean;
+            /** @description Operator recorded in the audit log; defaults to `admin`. */
+            operator?: string;
+            /** @description Optional reason recorded in the audit log. */
+            reason?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Result of a legacy revoke or restore operation. */
+        LegacyStatusResponse: {
+            /**
+             * @description Resulting lifecycle status.
+             * @enum {string}
+             */
+            status: "revoked" | "published";
+            /** @description Affected version string. */
+            version: string;
+        };
+        /** @description Result of a legacy force-update change. */
+        LegacyForceUpdateResponse: {
+            /** @description Affected version string. */
+            version: string;
+            status: components["schemas"]["VersionStatus"];
+            /** @description Resulting force-update flag. */
+            force_update: boolean;
+            /** @description True when the requested flag already matched the current state. */
+            idempotent: boolean;
+        };
+        /** @description Result of a legacy version deletion. */
+        LegacyDeleteResponse: {
+            /**
+             * @description Always `deleted`.
+             * @enum {string}
+             */
+            status: "deleted";
+            /** @description Deleted version string. */
+            version: string;
+            /** @description Whether the delete was a no-op. */
+            idempotent: boolean;
+            /** @description Number of artifact rows deleted. */
+            deleted_artifacts: number;
+            /** @description Number of webhook event rows deleted. */
+            deleted_webhook_events: number;
+            /** @description Removed channel pointer map. */
+            channel_pointers: {
+                [key: string]: unknown;
+            };
+            /** @description Whether storage file cleanup remains pending. */
+            files_cleanup_pending: boolean;
+        };
+        /** @description Result of a legacy cleanup acknowledgement. */
+        LegacyCleanupResponse: {
+            /**
+             * @description Always `deleted`.
+             * @enum {string}
+             */
+            status: "deleted";
+            /** @description Cleaned-up version string. */
+            version: string;
+            /** @description Always true for cleanup. */
+            idempotent: boolean;
+            /** @description Whether storage file cleanup remains pending. */
+            files_cleanup_pending: boolean;
+        };
+        /** @description One legacy administration audit log entry. */
+        LegacyAuditLog: {
+            /** @description Operator that performed the mutation. */
+            operator: string;
+            /** @description Action name, for example `revoke` or `update_version`. */
+            action: string;
+            /** @description Affected version string. */
+            version: string;
+            /** @description Legacy channel recorded for the mutation. */
+            channel: string;
+            /** @description Operator-supplied reason. */
+            reason: string;
+            /** @description Request correlation identifier. */
+            request_id: string;
+            /** @description Recorded client IP address. */
+            ip_address: string;
+            /**
+             * Format: date-time
+             * @description Time the audit entry was recorded.
+             */
+            created_at: string;
+        };
+        /** @description Legacy administration audit log entries ordered newest first. */
+        LegacyAuditLogList: {
+            logs: components["schemas"]["LegacyAuditLog"][];
         };
     };
     responses: never;
@@ -875,6 +1735,244 @@ export interface operations {
             };
             /** @description The channel, platform or version parameter is invalid. */
             400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listLegacyVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Legacy version documents. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyVersionList"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getLegacyVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The legacy version document. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyVersion"];
+                };
+            };
+            /** @description No version exists with this version string. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getLegacyDownloadLatest: {
+        parameters: {
+            query?: {
+                /** @description Legacy channel selector; defaults to `release`. */
+                channel?: components["schemas"]["LegacyUpdateChannel"];
+                /** @description Include updater artifacts in the download list. */
+                include_updater?: boolean;
+                /** @description Include revoked versions; requires an admin bearer token. */
+                include_revoked?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Legacy download catalog for the selected version. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    ETag: components["headers"]["ETag"];
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyDownloadCatalog"];
+                };
+            };
+            /** @description No downloadable version exists for the requested filters. */
+            204: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The channel selector is invalid. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `include_revoked=true` was requested without a valid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getLegacyDownloadVersion: {
+        parameters: {
+            query?: {
+                /** @description Include updater artifacts in the download list. */
+                include_updater?: boolean;
+                /** @description Include a revoked version; requires an admin bearer token. */
+                include_revoked?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Legacy download catalog for the version. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    ETag: components["headers"]["ETag"];
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyDownloadCatalog"];
+                };
+            };
+            /** @description The version is not a normalized SemVer version. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `include_revoked=true` was requested without a valid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No published version exists with this version string. */
+            404: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;
@@ -1104,6 +2202,635 @@ export interface operations {
             };
         };
     };
+    legacyAdminRevokeVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description The version was revoked. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyStatusResponse"];
+                };
+            };
+            /** @description The admin metadata or revision notice is malformed. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No version exists with this version string. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The version is busy or the revocation conflicts with its current state. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    legacyAdminRestoreVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description The version was restored to published. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyStatusResponse"];
+                };
+            };
+            /** @description The admin metadata is malformed or artifact validation failed. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No version exists with this version string. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The version is busy or cannot be restored in its current state. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    legacyAdminForceUpdateVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyForceUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The resulting force-update state. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyForceUpdateResponse"];
+                };
+            };
+            /** @description The admin metadata or `force_update` flag is malformed. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No version exists with this version string. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The version status or lock state does not allow this change. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    legacyAdminDeleteVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description The version was deleted. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyDeleteResponse"];
+                };
+            };
+            /** @description The admin metadata is malformed. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No version exists with this version string. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The version is busy. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    legacyAdminCleanupVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description Cleanup acknowledged idempotently. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyCleanupResponse"];
+                };
+            };
+            /** @description The admin metadata is malformed. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A live version exists; cleanup cannot delete a live release. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    legacyAdminListAuditLogs: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of audit entries to return. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit log entries. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyAuditLogList"];
+                };
+            };
+            /** @description The `limit` query parameter is out of range. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    legacyAdminStatsStub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Statistics are not implemented in this milestone. */
+            501: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminListVersions: {
         parameters: {
             query?: {
@@ -1290,7 +3017,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The version summary. */
+            /** @description The full version detail. */
             200: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -1298,7 +3025,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VersionSummary"];
+                    "application/json": components["schemas"]["VersionDetail"];
                 };
             };
             /** @description Missing or invalid admin bearer token. */
@@ -1311,7 +3038,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The authenticated principal lacks the required role. */
+            /** @description The authenticated principal lacks the `release` role. */
             403: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -1433,6 +3160,278 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionConflictError"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListVersionTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string, for example `1.9.4`. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The release tasks of the version. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseTaskList"];
+                };
+            };
+            /** @description The version is not a normalized SemVer version. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No version exists with this version string. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetVersionReadiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Normalized SemVer version string, for example `1.9.4`. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Readiness summary for the version. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionReadiness"];
+                };
+            };
+            /** @description The version is not a normalized SemVer version. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No version exists with this version string. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminRetryReleaseTask: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Operator recorded in the audit log; defaults to `admin`. */
+                "X-Axl-Operator"?: string;
+            };
+            path: {
+                /** @description Release task identifier. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The retried task reset to `pending`. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseTask"];
+                };
+            };
+            /** @description The task identifier or operator header is invalid. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No task or version exists with this identifier. */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The task is not failed or its version is not pending. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Rate limit exceeded. */
@@ -1701,8 +3700,71 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The `If-Match` revision does not match the current revision, or the version is already revoked (error code `already_revoked`). */
+            /** @description The `If-Match` revision does not match the current revision, or the version is already revoked (error code `version_revoked`). */
             409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListMinSupported: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All stored minimum-supported rules. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MinSupportedRuleList"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;
@@ -1831,16 +3893,116 @@ export interface operations {
             };
         };
     };
+    adminPutMinSupportedPackageKind: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Current revision entity tag, for example `"3"`. */
+                "If-Match": components["parameters"]["IfMatchParam"];
+                /** @description Operator recorded in the audit log; defaults to `admin`. */
+                "X-Axl-Operator"?: string;
+            };
+            path: {
+                /** @description Release channel of the minimum-supported rule. */
+                channel: components["schemas"]["UpdateChannel"];
+                /** @description Platform of the minimum-supported rule. */
+                platform: components["schemas"]["UpdatePlatform"];
+                /** @description Package kind the rule applies to, for example `installer`. */
+                package_kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MinSupportedRuleWrite"];
+            };
+        };
+        responses: {
+            /** @description The stored minimum-supported rule. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MinSupportedRule"];
+                };
+            };
+            /** @description The channel, target or `min_version` value fails validation. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `release` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The `If-Match` revision does not match the current rule revision. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionConflictError"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     receiveGithubWebhook: {
         parameters: {
             query?: never;
             header: {
                 /** @description GitHub HMAC-SHA256 signature of the raw request body, formatted as `sha256=<hex>`. */
                 "X-Hub-Signature-256": string;
-                /** @description GitHub webhook event name, for example `release`. */
-                "X-GitHub-Event": string;
-                /** @description Unique delivery identifier used to deduplicate redelivered webhooks. */
-                "X-GitHub-Delivery": string;
+                /** @description GitHub webhook event name; when present it must be `release`, otherwise the delivery is ignored. */
+                "X-GitHub-Event"?: string;
+                /** @description Optional GitHub delivery identifier; release ingestion deduplicates by release id and SemVer version. */
+                "X-GitHub-Delivery"?: string;
             };
             path?: never;
             cookie?: never;
@@ -1892,6 +4054,77 @@ export interface operations {
                 };
             };
             /** @description The updates service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    receiveLegacyReleaseWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unix timestamp in seconds; must be within the configured maximum clock skew. */
+                "X-Webhook-Timestamp": string;
+                /** @description HMAC-SHA256 signature of `timestamp + "." + rawBody`, formatted as `sha256=<hex>`. */
+                "X-Webhook-Signature": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyWebhookPayload"];
+            };
+        };
+        responses: {
+            /** @description The release was accepted, deduplicated or ignored. */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubWebhookAccepted"];
+                };
+            };
+            /** @description The timestamp, signature headers or payload are malformed. */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The webhook signature is missing, invalid or outside the allowed timestamp window. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The release conflicts with an existing version or release identifier. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Webhook verification is not configured or the updates service is unavailable. */
             503: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];

@@ -5,10 +5,13 @@ info:
   title: Axolotl Cloud — Updates API
   version: 0.1.0
   description: >-
-    Update discovery for Axolotl Launcher v1 (legacy `/latest` Tauri manifest)
-    and Project-Sundial (`/v1/updates/*`), plus the RBAC-protected release
-    catalog administration API. Every response carries an `X-Request-ID` header
-    and every error uses the shared `ErrorEnvelope`. Admin mutations use
+    Update discovery for Axolotl Launcher v1 (legacy `/latest` Tauri manifest
+    and `/api/versions*` / `/api/downloads/*` compatibility routes) and
+    Project-Sundial (`/v1/updates/*`), plus the RBAC-protected release catalog
+    administration API. Every response carries an `X-Request-ID` header and
+    every error uses the shared `ErrorEnvelope`. Admin endpoints accept either
+    the static admin bearer token or an OIDC access token carrying the
+    `release` role (the `admin` role grants all roles). Admin mutations use
     optimistic concurrency through `If-Match`.
   license:
     name: AGPL-3.0-or-later
@@ -19,13 +22,13 @@ tags:
   - name: Health
     description: Process health.
   - name: Legacy updates
-    description: Legacy Tauri updater manifest consumed by Axolotl Launcher v1.
+    description: Legacy Tauri updater manifest and compatibility routes consumed by Axolotl Launcher v1.
   - name: Updates
     description: Update checks, rechecks and revocation notices for Project-Sundial.
   - name: Versions admin
     description: RBAC-protected release catalog administration.
   - name: Webhooks
-    description: Signed GitHub webhook receiver.
+    description: Signed GitHub and legacy release webhook receivers.
 paths:
   /api/health:
     get:
@@ -161,6 +164,261 @@ paths:
               $ref: "#/components/headers/Vary"
         "400":
           description: The channel, platform or version parameter is invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/versions:
+    get:
+      operationId: listLegacyVersions
+      tags: [Legacy updates]
+      summary: List legacy version documents
+      description: >-
+        Legacy compatibility endpoint returning every catalog version with its
+        artifacts ordered by SemVer descending.
+      responses:
+        "200":
+          description: Legacy version documents.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyVersionList"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/versions/{version}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    get:
+      operationId: getLegacyVersion
+      tags: [Legacy updates]
+      summary: Get a legacy version document
+      description: Legacy compatibility endpoint returning one version and its artifacts.
+      responses:
+        "200":
+          description: The legacy version document.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyVersion"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/downloads/latest:
+    get:
+      operationId: getLegacyDownloadLatest
+      tags: [Legacy updates]
+      summary: List downloads for the latest published version
+      description: >-
+        Legacy download catalog for the highest published release or beta
+        version that yields at least one downloadable artifact. Responds `204`
+        when no suitable version exists. `include_revoked=true` requires an
+        admin bearer token.
+      parameters:
+        - name: channel
+          in: query
+          required: false
+          description: Legacy channel selector; defaults to `release`.
+          schema:
+            $ref: "#/components/schemas/LegacyUpdateChannel"
+        - name: include_updater
+          in: query
+          required: false
+          description: Include updater artifacts in the download list.
+          schema:
+            type: boolean
+            default: false
+        - name: include_revoked
+          in: query
+          required: false
+          description: Include revoked versions; requires an admin bearer token.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Legacy download catalog for the selected version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyDownloadCatalog"
+        "204":
+          description: No downloadable version exists for the requested filters.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+        "400":
+          description: The channel selector is invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "`include_revoked=true` was requested without a valid admin bearer token."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/downloads/{version}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    get:
+      operationId: getLegacyDownloadVersion
+      tags: [Legacy updates]
+      summary: List downloads for a published version
+      description: >-
+        Legacy download catalog for a published version. Revoked versions are
+        only returned when `include_revoked=true` with an admin bearer token.
+      parameters:
+        - name: include_updater
+          in: query
+          required: false
+          description: Include updater artifacts in the download list.
+          schema:
+            type: boolean
+            default: false
+        - name: include_revoked
+          in: query
+          required: false
+          description: Include a revoked version; requires an admin bearer token.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Legacy download catalog for the version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyDownloadCatalog"
+        "400":
+          description: The version is not a normalized SemVer version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "`include_revoked=true` was requested without a valid admin bearer token."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No published version exists with this version string.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestId"
@@ -364,6 +622,653 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/admin/versions/{version}/revoke:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    post:
+      operationId: legacyAdminRevokeVersion
+      tags: [Versions admin]
+      summary: Revoke a version through the legacy admin API
+      description: >-
+        Legacy administration endpoint marking a version as revoked and
+        recording an audit entry. Accepts the static admin bearer token or an
+        OIDC access token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LegacyRevokeRequest"
+      responses:
+        "200":
+          description: The version was revoked.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyStatusResponse"
+        "400":
+          description: The admin metadata or revision notice is malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The version is busy or the revocation conflicts with its current state.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/admin/versions/{version}/restore:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    post:
+      operationId: legacyAdminRestoreVersion
+      tags: [Versions admin]
+      summary: Restore a revoked version through the legacy admin API
+      description: >-
+        Legacy administration endpoint restoring a revoked version to
+        published status when its artifacts validate. Accepts the static admin
+        bearer token or an OIDC access token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LegacyAdminRequest"
+      responses:
+        "200":
+          description: The version was restored to published.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyStatusResponse"
+        "400":
+          description: The admin metadata is malformed or artifact validation failed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The version is busy or cannot be restored in its current state.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/admin/versions/{version}/force-update:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    patch:
+      operationId: legacyAdminForceUpdateVersion
+      tags: [Versions admin]
+      summary: Set force-update on a version through the legacy admin API
+      description: >-
+        Legacy administration endpoint enabling or disabling forced updates on
+        a published or revoked version. Accepts the static admin bearer token
+        or an OIDC access token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LegacyForceUpdateRequest"
+      responses:
+        "200":
+          description: The resulting force-update state.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyForceUpdateResponse"
+        "400":
+          description: The admin metadata or `force_update` flag is malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The version status or lock state does not allow this change.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/admin/versions/{version}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    delete:
+      operationId: legacyAdminDeleteVersion
+      tags: [Versions admin]
+      summary: Delete a version through the legacy admin API
+      description: >-
+        Legacy administration endpoint deleting a version and recording an audit
+        entry. Accepts the static admin bearer token or an OIDC access token
+        carrying the `release` role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LegacyAdminRequest"
+      responses:
+        "200":
+          description: The version was deleted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyDeleteResponse"
+        "400":
+          description: The admin metadata is malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The version is busy.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/admin/versions/{version}/cleanup:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    post:
+      operationId: legacyAdminCleanupVersion
+      tags: [Versions admin]
+      summary: Clean up a deleted version through the legacy admin API
+      description: >-
+        Legacy administration endpoint idempotently acknowledging cleanup for a
+        version that no longer exists in the catalog. Accepts the static admin
+        bearer token or an OIDC access token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LegacyAdminRequest"
+      responses:
+        "200":
+          description: Cleanup acknowledged idempotently.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyCleanupResponse"
+        "400":
+          description: The admin metadata is malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: A live version exists; cleanup cannot delete a live release.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/admin/audit-logs:
+    get:
+      operationId: legacyAdminListAuditLogs
+      tags: [Versions admin]
+      summary: List legacy administration audit logs
+      description: >-
+        Legacy administration endpoint returning audit log entries newest first.
+        Accepts the static admin bearer token or an OIDC access token carrying
+        the `release` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of audit entries to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+      responses:
+        "200":
+          description: Audit log entries.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyAuditLogList"
+        "400":
+          description: The `limit` query parameter is out of range.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /api/admin/stats:
+    get:
+      operationId: legacyAdminStatsStub
+      tags: [Versions admin]
+      summary: Legacy statistics stub
+      description: >-
+        Legacy administration statistics endpoint. Statistics are not yet
+        implemented and always respond `501 not_implemented`. Accepts the
+        static admin bearer token or an OIDC access token carrying the
+        `release` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "501":
+          description: Statistics are not implemented in this milestone.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/versions:
     get:
       operationId: adminListVersions
@@ -371,7 +1276,8 @@ paths:
       summary: List versions for administration
       description: >-
         Lists release catalog versions in every status with cursor pagination.
-        Requires an admin bearer token with a versions read or authoring role.
+        Requires an admin bearer token: either the static admin token or an
+        OIDC access token carrying the `release` role.
       security:
         - AdminBearer: []
       parameters:
@@ -482,7 +1388,8 @@ paths:
       summary: Create a draft version
       description: >-
         Creates a new release catalog version in `draft` status with revision
-        1. Requires an admin bearer token with a versions authoring role.
+        1. Requires an admin bearer token: either the static admin token or an
+        OIDC access token carrying the `release` role.
       security:
         - AdminBearer: []
       requestBody:
@@ -575,12 +1482,16 @@ paths:
       operationId: adminGetVersion
       tags: [Versions admin]
       summary: Get a version for administration
-      description: Returns the version summary including artifacts and the current revision.
+      description: >-
+        Returns the full version detail including artifacts, rollout plans,
+        release tasks, readiness and the current revision. Requires an admin
+        bearer token: either the static admin token or an OIDC access token
+        carrying the `release` role.
       security:
         - AdminBearer: []
       responses:
         "200":
-          description: The version summary.
+          description: The full version detail.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestId"
@@ -589,7 +1500,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/VersionSummary"
+                $ref: "#/components/schemas/VersionDetail"
         "401":
           description: Missing or invalid admin bearer token.
           headers:
@@ -600,7 +1511,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "403":
-          description: The authenticated principal lacks the required role.
+          description: The authenticated principal lacks the `release` role.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestId"
@@ -646,7 +1557,8 @@ paths:
       description: >-
         Updates the supplied fields of a version and increments its revision.
         The version string itself is immutable. Requires `If-Match` to match the
-        current revision.
+        current revision. Requires an admin bearer token: either the static
+        admin token or an OIDC access token carrying the `release` role.
       security:
         - AdminBearer: []
       parameters:
@@ -736,6 +1648,294 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/versions/{version}/tasks:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string, for example `1.9.4`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    get:
+      operationId: adminListVersionTasks
+      tags: [Versions admin]
+      summary: List release tasks for a version
+      description: >-
+        Returns the asynchronous release pipeline tasks for a version in
+        position order. Requires an admin bearer token: either the static admin
+        token or an OIDC access token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: The release tasks of the version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseTaskList"
+        "400":
+          description: The version is not a normalized SemVer version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/versions/{version}/readiness:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        description: Normalized SemVer version string, for example `1.9.4`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+    get:
+      operationId: adminGetVersionReadiness
+      tags: [Versions admin]
+      summary: Get release readiness for a version
+      description: >-
+        Returns task and per-platform artifact readiness for the version. The
+        version is ready only when every required task succeeded and every
+        represented platform has at least one ready artifact. Requires an
+        admin bearer token: either the static admin token or an OIDC access
+        token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Readiness summary for the version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionReadiness"
+        "400":
+          description: The version is not a normalized SemVer version.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No version exists with this version string.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/tasks/{id}/retry:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Release task identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    post:
+      operationId: adminRetryReleaseTask
+      tags: [Versions admin]
+      summary: Retry a failed release task
+      description: >-
+        Resets a failed release task to `pending` so the release publisher
+        worker can run it again, and records an audited `task_retry` entry. Only
+        failed tasks of versions in `pending` status can be retried. Requires
+        an admin bearer token: either the static admin token or an OIDC access
+        token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: X-Axl-Operator
+          in: header
+          required: false
+          description: Operator recorded in the audit log; defaults to `admin`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: The retried task reset to `pending`.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseTask"
+        "400":
+          description: The task identifier or operator header is invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No task or version exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The task is not failed or its version is not pending.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/versions/{version}/plans:
     parameters:
       - name: version
@@ -750,7 +1950,10 @@ paths:
       operationId: adminListVersionPlans
       tags: [Versions admin]
       summary: List rollout plans for a version
-      description: Lists the rollout plan of every channel/platform/package-kind tuple configured for the version.
+      description: >-
+        Lists the rollout plan of every channel/platform/package-kind tuple
+        configured for the version. Requires an admin bearer token: either the
+        static admin token or an OIDC access token carrying the `release` role.
       security:
         - AdminBearer: []
       responses:
@@ -853,6 +2056,8 @@ paths:
         monotonic: bucket assignment is stable per `install_id`, so raising a
         rate only adds clients and never removes clients that were already
         selected. Requires `If-Match` to match the current version revision.
+        Requires an admin bearer token: either the static admin token or an
+        OIDC access token carrying the `release` role.
       security:
         - AdminBearer: []
       parameters:
@@ -959,7 +2164,8 @@ paths:
       description: >-
         Marks the version as `revoked` and stops recommending it. Revocation is
         terminal for the version string. Requires `If-Match` to match the
-        current revision.
+        current revision. Requires an admin bearer token: either the static
+        admin token or an OIDC access token carrying the `release` role.
       security:
         - AdminBearer: []
       parameters:
@@ -1006,7 +2212,68 @@ paths:
         "409":
           description: >-
             The `If-Match` revision does not match the current revision, or the
-            version is already revoked (error code `already_revoked`).
+            version is already revoked (error code `version_revoked`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/min-supported:
+    get:
+      operationId: adminListMinSupported
+      tags: [Versions admin]
+      summary: List minimum-supported version rules
+      description: >-
+        Lists every minimum-supported version rule ordered by channel, target
+        and package kind. Requires an admin bearer token: either the static
+        admin token or an OIDC access token carrying the `release` role.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: All stored minimum-supported rules.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinSupportedRuleList"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestId"
@@ -1061,7 +2328,8 @@ paths:
         Creates or replaces the minimum-supported version rule. Clients below
         `min_version` are told that an upgrade is required. Requires `If-Match`
         to match the current rule revision; use `"0"` when creating a rule that
-        does not exist yet.
+        does not exist yet. Requires an admin bearer token: either the static
+        admin token or an OIDC access token carrying the `release` role.
       security:
         - AdminBearer: []
       parameters:
@@ -1142,6 +2410,128 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/min-supported/{channel}/{platform}/{package_kind}:
+    parameters:
+      - name: channel
+        in: path
+        required: true
+        description: Release channel of the minimum-supported rule.
+        schema:
+          $ref: "#/components/schemas/UpdateChannel"
+      - name: platform
+        in: path
+        required: true
+        description: Platform of the minimum-supported rule.
+        schema:
+          $ref: "#/components/schemas/UpdatePlatform"
+      - name: package_kind
+        in: path
+        required: true
+        description: Package kind the rule applies to, for example `installer`.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: [installer]
+    put:
+      operationId: adminPutMinSupportedPackageKind
+      tags: [Versions admin]
+      summary: Set the minimum supported version for a channel, platform and package kind
+      description: >-
+        Creates or replaces the minimum-supported version rule for a specific
+        package kind. Clients below `min_version` are told that an upgrade is
+        required. Requires `If-Match` to match the current rule revision; use
+        `"0"` when creating a rule that does not exist yet. Requires an admin
+        bearer token: either the static admin token or an OIDC access token
+        carrying the `release` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatchParam"
+        - name: X-Axl-Operator
+          in: header
+          required: false
+          description: Operator recorded in the audit log; defaults to `admin`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MinSupportedRuleWrite"
+      responses:
+        "200":
+          description: The stored minimum-supported rule.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinSupportedRule"
+        "400":
+          description: The channel, target or `min_version` value fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `release` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current rule revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The updates service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/webhooks/github:
     post:
       operationId: receiveGithubWebhook
@@ -1165,8 +2555,8 @@ paths:
             pattern: "^sha256=[0-9a-f]{64}$"
         - name: X-GitHub-Event
           in: header
-          required: true
-          description: GitHub webhook event name, for example `release`.
+          required: false
+          description: GitHub webhook event name; when present it must be `release`, otherwise the delivery is ignored.
           schema:
             type: string
             minLength: 1
@@ -1174,8 +2564,8 @@ paths:
             examples: [release]
         - name: X-GitHub-Delivery
           in: header
-          required: true
-          description: Unique delivery identifier used to deduplicate redelivered webhooks.
+          required: false
+          description: Optional GitHub delivery identifier; release ingestion deduplicates by release id and SemVer version.
           schema:
             type: string
             minLength: 1
@@ -1234,19 +2624,111 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /api/webhook/release:
+    post:
+      operationId: receiveLegacyReleaseWebhook
+      tags: [Webhooks]
+      summary: Receive a legacy signed release webhook
+      description: >-
+        Legacy release ingestion endpoint. Verifies `X-Webhook-Timestamp` and
+        the HMAC-SHA256 `X-Webhook-Signature` over `timestamp + "." + rawBody`
+        using `WEBHOOK_SECRET` (or `GITHUB_WEBHOOK_SECRET`). Drafts, ignored
+        versions and duplicates are acknowledged with `202`; a recognized
+        release creates a pending version with release tasks. Optionally maps
+        explicit artifact metadata from `catalog`.
+      security:
+        - LegacyWebhookSignature: []
+      parameters:
+        - name: X-Webhook-Timestamp
+          in: header
+          required: true
+          description: Unix timestamp in seconds; must be within the configured maximum clock skew.
+          schema:
+            type: string
+            pattern: "^[0-9]+$"
+            examples: ["1767225600"]
+        - name: X-Webhook-Signature
+          in: header
+          required: true
+          description: HMAC-SHA256 signature of `timestamp + "." + rawBody`, formatted as `sha256=<hex>`.
+          schema:
+            type: string
+            pattern: "^sha256=[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LegacyWebhookPayload"
+      responses:
+        "202":
+          description: The release was accepted, deduplicated or ignored.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubWebhookAccepted"
+        "400":
+          description: The timestamp, signature headers or payload are malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: The webhook signature is missing, invalid or outside the allowed timestamp window.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The release conflicts with an existing version or release identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Webhook verification is not configured or the updates service is unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
 components:
   securitySchemes:
     AdminBearer:
       type: http
       scheme: bearer
       description: >-
-        Bearer token forwarded by AxoAdmin after Cloudflare Access JWT
-        validation. The updates service maps the principal to roles.
+        Static admin bearer token (`ADMIN_TOKEN`) or an OIDC access token
+        carrying the `release` role (the `admin` role grants all roles). The
+        static token may be forwarded by AxoAdmin after Cloudflare Access JWT
+        validation; OIDC tokens are verified against the configured issuer,
+        audience and role claim.
     GithubWebhookSignature:
       type: apiKey
       in: header
       name: X-Hub-Signature-256
       description: HMAC-SHA256 signature of the raw webhook body using the configured GitHub webhook secret.
+    LegacyWebhookSignature:
+      type: apiKey
+      in: header
+      name: X-Webhook-Signature
+      description: HMAC-SHA256 signature of `timestamp + "." + rawBody` formatted as `sha256=<hex>`, using the configured legacy webhook secret.
   parameters:
     IfMatchParam:
       name: If-Match
@@ -1833,6 +3315,235 @@ components:
           description: Artifacts attached to the version.
           items:
             $ref: "#/components/schemas/ArtifactSummary"
+    ReleaseTaskState:
+      type: string
+      description: Lifecycle state of a release pipeline task.
+      enum: [pending, running, succeeded, failed]
+    ReleaseTask:
+      type: object
+      additionalProperties: false
+      description: Asynchronous release pipeline task attached to a version.
+      required:
+        [
+          id,
+          version,
+          plugin,
+          position,
+          required,
+          state,
+          attempts,
+          last_error,
+          log,
+          created_at,
+          updated_at,
+        ]
+      properties:
+        id:
+          type: string
+          description: Stable release task identifier.
+        version:
+          type: string
+          description: Version the task belongs to.
+          examples: ["1.9.4"]
+        plugin:
+          type: string
+          description: Task plugin name, for example `assets.stage`, `artifact.verify` or `assets.prune`.
+          examples: [assets.stage]
+        position:
+          type: integer
+          minimum: 0
+          description: Execution order of the task within the version pipeline.
+        required:
+          type: boolean
+          description: Whether the task must succeed for the version to be ready.
+        state:
+          $ref: "#/components/schemas/ReleaseTaskState"
+        attempts:
+          type: integer
+          minimum: 0
+          description: Number of execution attempts started for the task.
+        last_error:
+          type: string
+          description: Last error message recorded for the task; empty when none.
+        log:
+          type: string
+          description: Captured task log output.
+        created_at:
+          type: string
+          format: date-time
+          description: Time the task was created.
+        updated_at:
+          type: string
+          format: date-time
+          description: Time the task was last updated.
+        finished_at:
+          type: string
+          format: date-time
+          description: Time the task finished; omitted while the task has not finished.
+    ReleaseTaskList:
+      type: object
+      additionalProperties: false
+      description: Release tasks of a version.
+      required: [tasks]
+      properties:
+        tasks:
+          type: array
+          description: Release tasks ordered by position.
+          items:
+            $ref: "#/components/schemas/ReleaseTask"
+    PlatformReadiness:
+      type: object
+      additionalProperties: false
+      description: Artifact readiness summary for one platform.
+      required: [artifacts, ready_artifacts, ready]
+      properties:
+        artifacts:
+          type: integer
+          minimum: 0
+          description: Number of artifacts represented for the platform.
+        ready_artifacts:
+          type: integer
+          minimum: 0
+          description: Number of artifacts marked ready for the platform.
+        ready:
+          type: boolean
+          description: True when at least one artifact for the platform is ready.
+    VersionReadiness:
+      type: object
+      additionalProperties: false
+      description: Task and per-platform artifact readiness summary for a version.
+      required: [version, status, ready, required_tasks, required_succeeded, tasks, platforms]
+      properties:
+        version:
+          type: string
+          description: Normalized SemVer version string.
+          examples: ["1.9.4"]
+        status:
+          $ref: "#/components/schemas/VersionStatus"
+        ready:
+          type: boolean
+          description: >-
+            True when every required task succeeded and every represented
+            platform has at least one ready artifact.
+        required_tasks:
+          type: integer
+          minimum: 0
+          description: Number of required tasks for the version.
+        required_succeeded:
+          type: integer
+          minimum: 0
+          description: Number of required tasks that succeeded.
+        tasks:
+          type: array
+          description: Release tasks ordered by position.
+          items:
+            $ref: "#/components/schemas/ReleaseTask"
+        platforms:
+          type: object
+          description: Readiness summary keyed by platform identifier.
+          additionalProperties:
+            $ref: "#/components/schemas/PlatformReadiness"
+    VersionDetail:
+      type: object
+      additionalProperties: false
+      description: Full release catalog version detail returned by the administration endpoint.
+      required:
+        [
+          version,
+          title,
+          notes,
+          status,
+          force_update,
+          minimum_version,
+          channels,
+          published_at,
+          revoked_at,
+          revision,
+          artifacts,
+          plans,
+          created_at,
+          updated_at,
+          readiness,
+        ]
+      properties:
+        version:
+          type: string
+          description: Normalized SemVer version string.
+          examples: ["1.9.4"]
+        title:
+          type: string
+          description: Release title.
+        notes:
+          type: string
+          description: Release notes in Markdown.
+        status:
+          $ref: "#/components/schemas/VersionStatus"
+        force_update:
+          type: boolean
+          description: Whether clients are forced to update to this version.
+        minimum_version:
+          type: [string, "null"]
+          description: Optional minimum version clients may update from; null when unrestricted.
+        channels:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Release channels the version belongs to.
+          items:
+            $ref: "#/components/schemas/UpdateChannel"
+        published_at:
+          type: [string, "null"]
+          format: date-time
+          description: Time of publication; null while the version is a draft or pending.
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+          description: Time of revocation; null when the version has not been revoked.
+        revision:
+          type: integer
+          minimum: 1
+          description: Monotonic document revision used for optimistic concurrency (`If-Match`).
+        artifacts:
+          type: array
+          description: Artifacts attached to the version.
+          items:
+            $ref: "#/components/schemas/ArtifactSummary"
+        plans:
+          type: array
+          description: Rollout plans configured for the version.
+          items:
+            $ref: "#/components/schemas/ChannelPlan"
+        created_at:
+          type: string
+          format: date-time
+          description: Time the version was created.
+        updated_at:
+          type: string
+          format: date-time
+          description: Time the version was last updated.
+        revoke_reason:
+          type: string
+          description: Optional operator reason recorded when the version was revoked.
+        revocation_title:
+          type: string
+          description: Optional revocation notice title shown to clients.
+        revocation_impact:
+          type: string
+          description: Optional revocation impact description shown to clients.
+        revocation_remediation:
+          type: string
+          description: Optional revocation remediation guidance shown to clients.
+        revocation_advisory_url:
+          type: string
+          format: uri
+          description: Optional advisory URL included in revocation notices.
+        tasks:
+          type: array
+          description: Release pipeline tasks; omitted when the version has no tasks.
+          items:
+            $ref: "#/components/schemas/ReleaseTask"
+        readiness:
+          $ref: "#/components/schemas/VersionReadiness"
     VersionPage:
       type: object
       additionalProperties: false
@@ -2051,6 +3762,123 @@ components:
           type: string
           format: date-time
           description: Time of the last rule update.
+        package_kind:
+          type: string
+          maxLength: 64
+          description: >-
+            Package kind the rule applies to; omitted when the rule applies to
+            every package kind (`*`).
+          examples: [installer]
+    MinSupportedRuleList:
+      type: object
+      additionalProperties: false
+      description: All minimum-supported version rules stored by the service.
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          description: Rules ordered by channel, target and package kind.
+          items:
+            $ref: "#/components/schemas/MinSupportedRule"
+    LegacyWebhookPayload:
+      type: object
+      additionalProperties: true
+      description: >-
+        Legacy release webhook JSON payload. Unknown fields are ignored and the
+        raw body is authenticated by timestamp and HMAC-SHA256 signature.
+      required: [release]
+      properties:
+        event_id:
+          type: string
+          maxLength: 255
+          description: Optional caller-supplied event identifier.
+        version:
+          type: string
+          maxLength: 64
+          description: Normalized SemVer version; inferred from `tag` when omitted.
+          examples: ["1.9.4"]
+        tag:
+          type: string
+          maxLength: 128
+          description: Git tag; must equal `version` or `v` + `version`. Defaults to `v` + `version`.
+        channel:
+          $ref: "#/components/schemas/UpdateChannel"
+        force_update:
+          type: boolean
+          description: Whether clients are forced to update to the ingested version.
+        release:
+          type: object
+          additionalProperties: true
+          description: Release metadata embedded in the webhook payload.
+          required: [id]
+          properties:
+            id:
+              type: integer
+              format: int64
+              minimum: 1
+              description: Positive release identifier used for deduplication.
+            tag_name:
+              type: string
+              description: Git tag of the release; must match `tag` when present.
+            name:
+              type: string
+              description: Release title; defaults to `Axolotl <version>`.
+            body:
+              type: string
+              description: Release notes.
+            published_at:
+              type: string
+              format: date-time
+              description: Optional release publication timestamp.
+            draft:
+              type: boolean
+              description: Draft releases are acknowledged and ignored.
+            assets:
+              type: array
+              description: GitHub-style release assets used for automatic artifact classification.
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  name:
+                    type: string
+                  size:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                  browser_download_url:
+                    type: string
+                    format: uri
+                  content_type:
+                    type: string
+                  digest:
+                    type: string
+        catalog:
+          type: object
+          additionalProperties: true
+          description: Optional explicit artifact catalog overriding automatic asset classification.
+          properties:
+            version:
+              type: string
+              description: Version the catalog applies to; mismatches fall back to asset classification.
+            files:
+              type: array
+              description: >-
+                Optional catalog files with `filename`, nullable `size`,
+                `sha256` and `downloadUrl`.
+              items:
+                type: object
+                additionalProperties: true
+            artifacts:
+              type: array
+              description: >-
+                Optional catalog artifacts with `filename`, `kind`, `platform`,
+                `architecture`, `targetPlatforms` / `target_platforms`,
+                `signatureFilename` / `signature_filename`, `variant`,
+                `display_name`, `sort_order` and `is_public`.
+              items:
+                type: object
+                additionalProperties: true
     GithubWebhookPayload:
       type: object
       additionalProperties: true
@@ -2069,13 +3897,451 @@ components:
     GithubWebhookAccepted:
       type: object
       additionalProperties: false
-      description: Acknowledgement of an accepted GitHub webhook delivery.
+      description: Acknowledgement of a release webhook delivery (GitHub or legacy).
       required: [status]
       properties:
         status:
           type: string
-          enum: [accepted]
-          description: Always `accepted`.
+          enum: [accepted, duplicate, ignored]
+          description: >-
+            Ingestion outcome: `accepted` created a pending version with release
+            tasks, `duplicate` matched an existing release without creating new
+            tasks, and `ignored` reports an event that does not create a release.
+        version:
+          type: string
+          description: Version string for `accepted` and `duplicate` outcomes.
+          examples: ["1.9.4"]
+        release_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Release identifier recorded for an `accepted` release.
+        reason:
+          type: string
+          description: Machine-readable reason for an `ignored` outcome.
+          examples: [draft, unrecognized_tag, no_artifacts]
         delivery_id:
           type: string
-          description: GitHub delivery identifier from `X-GitHub-Delivery`.
+          description: Optional GitHub delivery identifier retained for compatibility.
+    LegacyUpdateChannel:
+      type: string
+      description: Legacy launcher channel selector.
+      enum: [release, beta]
+    LegacyArtifact:
+      type: object
+      additionalProperties: false
+      description: Legacy artifact document embedded in version responses.
+      required:
+        [
+          platform,
+          target_platforms,
+          architecture,
+          kind,
+          variant,
+          display_name,
+          sort_order,
+          is_public,
+          filename,
+          relative_path,
+          size,
+          sha256,
+          signature,
+          signature_filename,
+          content_type,
+        ]
+      properties:
+        platform:
+          type: string
+          description: Legacy platform identifier, for example `windows` or `macos`.
+        target_platforms:
+          type: array
+          description: Legacy updater target identifiers.
+          items:
+            type: string
+        architecture:
+          type: string
+          description: CPU architecture identifier.
+        kind:
+          type: string
+          description: Artifact kind.
+        variant:
+          type: string
+          description: Artifact variant label.
+        display_name:
+          type: string
+          description: Display name of the artifact.
+        sort_order:
+          type: integer
+          description: Sort order within the version.
+        is_public:
+          type: boolean
+          description: Whether the artifact is public.
+        filename:
+          type: string
+          description: File name of the artifact.
+        relative_path:
+          type: string
+          description: Path relative to the distribution root.
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes.
+        sha256:
+          type: string
+          description: SHA-256 digest of the artifact.
+        signature:
+          type: [string, "null"]
+          description: Updater signature; null when not available.
+        signature_filename:
+          type: [string, "null"]
+          description: Companion signature file name; null when not available.
+        content_type:
+          type: string
+          description: Content type served for the artifact.
+    LegacyVersion:
+      type: object
+      additionalProperties: false
+      description: Legacy version document returned by `/api/versions*`.
+      required:
+        [
+          version,
+          channel,
+          status,
+          notes,
+          release_tag,
+          release_id,
+          published_at,
+          minimum_version,
+          force_update,
+          artifacts,
+        ]
+      properties:
+        version:
+          type: string
+          description: Normalized SemVer version string.
+        channel:
+          $ref: "#/components/schemas/LegacyUpdateChannel"
+        status:
+          $ref: "#/components/schemas/VersionStatus"
+        notes:
+          type: string
+          description: Release notes.
+        release_tag:
+          type: string
+          description: Source release tag; empty when unknown.
+        release_id:
+          type: string
+          description: Source release identifier as a string; empty when unknown.
+        published_at:
+          type: [string, "null"]
+          format: date-time
+          description: Publication time; null while not published.
+        minimum_version:
+          type: [string, "null"]
+          description: Minimum version required to update; null when unrestricted.
+        force_update:
+          type: boolean
+          description: Whether forced update is enabled.
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/LegacyArtifact"
+    LegacyVersionList:
+      type: object
+      additionalProperties: false
+      description: Legacy version list ordered by SemVer descending.
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/LegacyVersion"
+    LegacyDownload:
+      type: object
+      additionalProperties: false
+      description: Legacy downloadable artifact entry.
+      required:
+        [
+          id,
+          kind,
+          platform,
+          target_platforms,
+          architecture,
+          variant,
+          label,
+          display_name,
+          sort_order,
+          filename,
+          url,
+          size,
+          sha256,
+          signature,
+          signature_filename,
+        ]
+      properties:
+        id:
+          type: string
+          description: Stable artifact identifier.
+        kind:
+          type: string
+          description: Artifact kind.
+        platform:
+          type: string
+          description: Legacy platform identifier.
+        target_platforms:
+          type: array
+          description: Legacy updater target identifiers.
+          items:
+            type: string
+        architecture:
+          type: string
+          description: CPU architecture identifier.
+        variant:
+          type: string
+          description: Artifact variant label.
+        label:
+          type: string
+          description: Display label; display name when set, otherwise filename.
+        display_name:
+          type: string
+          description: Display name of the artifact.
+        sort_order:
+          type: integer
+          description: Sort order within the version.
+        filename:
+          type: string
+          description: File name of the artifact.
+        url:
+          type: string
+          format: uri
+          description: Download URL for the artifact.
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the artifact in bytes.
+        sha256:
+          type: string
+          description: SHA-256 digest of the artifact.
+        signature:
+          type: [string, "null"]
+          description: Updater signature; null when not available.
+        signature_filename:
+          type: [string, "null"]
+          description: Companion signature file name; null when not available.
+    LegacyDownloadCatalog:
+      type: object
+      additionalProperties: false
+      description: Legacy download catalog for one version.
+      required: [version, channel, status, published_at, force_update, downloads]
+      properties:
+        version:
+          type: string
+          description: Version of the catalog.
+        channel:
+          $ref: "#/components/schemas/LegacyUpdateChannel"
+        status:
+          $ref: "#/components/schemas/VersionStatus"
+        published_at:
+          type: [string, "null"]
+          format: date-time
+          description: Publication time; null while not published.
+        force_update:
+          type: boolean
+          description: Whether forced update is enabled.
+        downloads:
+          type: array
+          items:
+            $ref: "#/components/schemas/LegacyDownload"
+    LegacyAdminRequest:
+      type: object
+      additionalProperties: true
+      description: Legacy admin request metadata; unknown fields are ignored.
+      properties:
+        operator:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Operator recorded in the audit log; defaults to `admin`.
+        reason:
+          type: string
+          description: Optional reason recorded in the audit log.
+    LegacyRevokeRequest:
+      type: object
+      additionalProperties: true
+      description: Legacy revoke request metadata and optional revocation notice.
+      properties:
+        operator:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Operator recorded in the audit log; defaults to `admin`.
+        reason:
+          type: string
+          description: Optional reason recorded in the audit log.
+        notice:
+          type: object
+          additionalProperties: false
+          description: Optional revocation notice fields; all values must be strings.
+          properties:
+            title:
+              type: string
+              description: Revocation notice title.
+            impact:
+              type: string
+              description: Revocation impact description.
+            remediation:
+              type: string
+              description: Remediation guidance.
+            advisory_url:
+              type: string
+              format: uri
+              description: Advisory URL.
+    LegacyForceUpdateRequest:
+      type: object
+      additionalProperties: true
+      description: Legacy force-update request body.
+      required: [force_update]
+      properties:
+        force_update:
+          type: boolean
+          description: Whether forced update should be enabled.
+        operator:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Operator recorded in the audit log; defaults to `admin`.
+        reason:
+          type: string
+          description: Optional reason recorded in the audit log.
+    LegacyStatusResponse:
+      type: object
+      additionalProperties: false
+      description: Result of a legacy revoke or restore operation.
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [revoked, published]
+          description: Resulting lifecycle status.
+        version:
+          type: string
+          description: Affected version string.
+    LegacyForceUpdateResponse:
+      type: object
+      additionalProperties: false
+      description: Result of a legacy force-update change.
+      required: [version, status, force_update, idempotent]
+      properties:
+        version:
+          type: string
+          description: Affected version string.
+        status:
+          $ref: "#/components/schemas/VersionStatus"
+        force_update:
+          type: boolean
+          description: Resulting force-update flag.
+        idempotent:
+          type: boolean
+          description: True when the requested flag already matched the current state.
+    LegacyDeleteResponse:
+      type: object
+      additionalProperties: false
+      description: Result of a legacy version deletion.
+      required:
+        [
+          status,
+          version,
+          idempotent,
+          deleted_artifacts,
+          deleted_webhook_events,
+          channel_pointers,
+          files_cleanup_pending,
+        ]
+      properties:
+        status:
+          type: string
+          enum: [deleted]
+          description: Always `deleted`.
+        version:
+          type: string
+          description: Deleted version string.
+        idempotent:
+          type: boolean
+          description: Whether the delete was a no-op.
+        deleted_artifacts:
+          type: integer
+          minimum: 0
+          description: Number of artifact rows deleted.
+        deleted_webhook_events:
+          type: integer
+          minimum: 0
+          description: Number of webhook event rows deleted.
+        channel_pointers:
+          type: object
+          additionalProperties: true
+          description: Removed channel pointer map.
+        files_cleanup_pending:
+          type: boolean
+          description: Whether storage file cleanup remains pending.
+    LegacyCleanupResponse:
+      type: object
+      additionalProperties: false
+      description: Result of a legacy cleanup acknowledgement.
+      required: [status, version, idempotent, files_cleanup_pending]
+      properties:
+        status:
+          type: string
+          enum: [deleted]
+          description: Always `deleted`.
+        version:
+          type: string
+          description: Cleaned-up version string.
+        idempotent:
+          type: boolean
+          description: Always true for cleanup.
+        files_cleanup_pending:
+          type: boolean
+          description: Whether storage file cleanup remains pending.
+    LegacyAuditLog:
+      type: object
+      additionalProperties: false
+      description: One legacy administration audit log entry.
+      required: [operator, action, version, channel, reason, request_id, ip_address, created_at]
+      properties:
+        operator:
+          type: string
+          description: Operator that performed the mutation.
+        action:
+          type: string
+          description: Action name, for example `revoke` or `update_version`.
+        version:
+          type: string
+          description: Affected version string.
+        channel:
+          type: string
+          description: Legacy channel recorded for the mutation.
+        reason:
+          type: string
+          description: Operator-supplied reason.
+        request_id:
+          type: string
+          description: Request correlation identifier.
+        ip_address:
+          type: string
+          description: Recorded client IP address.
+        created_at:
+          type: string
+          format: date-time
+          description: Time the audit entry was recorded.
+    LegacyAuditLogList:
+      type: object
+      additionalProperties: false
+      description: Legacy administration audit log entries ordered newest first.
+      required: [logs]
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: "#/components/schemas/LegacyAuditLog"

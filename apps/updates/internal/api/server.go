@@ -52,7 +52,11 @@ const DefaultLatestCacheSeconds = 30
 
 // Options configures the HTTP handler.
 type Options struct {
-	AdminToken              string
+	AdminToken string
+	// Auth optionally supplies servicekit role-based admin authentication
+	// (OIDC or static ADMIN_TOKEN fallback). When nil, AdminToken uses
+	// servicekit.AdminAuth and OIDC is unavailable.
+	Auth                    *servicekit.Server
 	HelpURL                 string
 	PublicDistBaseURL       string
 	MirrorsPublicBaseURL    string
@@ -230,8 +234,12 @@ func Register(e *echo.Echo, st store.Store, opts Options) *Handler {
 	e.POST("/v1/updates/recheck", h.v1Recheck)
 	e.GET("/v1/updates/notices", h.v1Notices)
 
-	// v1 admin routes. Until OIDC RBAC lands (M6) they share ADMIN_TOKEN.
+	// v1 admin routes require the release role via OIDC or the static
+	// ADMIN_TOKEN break-glass fallback.
 	adminAuth := servicekit.AdminAuth(h.opts.AdminToken)
+	if h.opts.Auth != nil {
+		adminAuth = h.opts.Auth.RequireRoles("release")
+	}
 	e.GET("/v1/admin/versions", h.v1AdminListVersions, adminAuth)
 	e.POST("/v1/admin/versions", h.v1AdminCreateVersion, adminAuth)
 	e.GET("/v1/admin/versions/:version", h.v1AdminGetVersion, adminAuth)
@@ -373,6 +381,22 @@ func (h *Handler) legacyAdminAuth(next echo.HandlerFunc) echo.HandlerFunc {
 }
 
 func (h *Handler) requireLegacyAdmin(c *echo.Context) error {
+	if h.opts.Auth != nil {
+		apiErr := h.opts.Auth.AuthorizeRoles(c, "release")
+		if apiErr == nil {
+			return nil
+		}
+		switch apiErr.Status {
+		case http.StatusServiceUnavailable:
+			return errAPI(http.StatusServiceUnavailable, "auth_not_configured", "Admin authentication is not configured.")
+		case http.StatusUnauthorized:
+			return errAPI(http.StatusUnauthorized, "invalid_admin_token", "Invalid admin token.")
+		case http.StatusForbidden:
+			return errAPI(http.StatusForbidden, "forbidden", "insufficient role")
+		default:
+			return apiErr
+		}
+	}
 	if h.opts.AdminToken == "" {
 		return errAPI(http.StatusServiceUnavailable, "auth_not_configured", "Admin authentication is not configured.")
 	}
@@ -391,6 +415,9 @@ func (h *Handler) requireLegacyAdmin(c *echo.Context) error {
 // --- New admin operator ---
 
 func (h *Handler) adminOperator(c *echo.Context) (string, *servicekit.APIError) {
+	if op := strings.TrimSpace(servicekit.Operator(c)); op != "" {
+		return op, nil
+	}
 	op := strings.TrimSpace(c.Request().Header.Get("X-Axl-Operator"))
 	if op == "" {
 		return "admin", nil

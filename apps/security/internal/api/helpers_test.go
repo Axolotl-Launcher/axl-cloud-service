@@ -45,6 +45,11 @@ func newTestEnv(t *testing.T) *testEnv {
 
 func newTestEnvWith(t *testing.T, adminToken string, customize func(*Options)) *testEnv {
 	t.Helper()
+	return newTestEnvWithConfig(t, adminToken, customize, nil)
+}
+
+func newTestEnvWithConfig(t *testing.T, adminToken string, customize func(*Options), customizeCfg func(*servicekit.Config)) *testEnv {
+	t.Helper()
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
 	env := &testEnv{
 		t:        t,
@@ -59,18 +64,6 @@ func newTestEnvWith(t *testing.T, adminToken string, customize func(*Options)) *
 		t.Fatalf("new signer: %v", err)
 	}
 	env.signer = signer
-	cfg := servicekit.DefaultConfig("axl-security-test")
-	cfg.AdminToken = adminToken
-	cfg.LogLevel = "error"
-	srv, err := servicekit.New(cfg,
-		servicekit.WithLogWriter(io.Discard),
-		servicekit.WithAccessLog(false),
-		servicekit.WithMetrics(false),
-	)
-	if err != nil {
-		t.Fatalf("new servicekit server: %v", err)
-	}
-	env.server = srv
 	opts := Options{
 		AdminToken: adminToken,
 		FeedMaxAge: env.feedAge,
@@ -81,6 +74,22 @@ func newTestEnvWith(t *testing.T, adminToken string, customize func(*Options)) *
 	if customize != nil {
 		customize(&opts)
 	}
+	cfg := servicekit.DefaultConfig("axl-security-test")
+	cfg.AdminToken = opts.AdminToken
+	cfg.LogLevel = "error"
+	if customizeCfg != nil {
+		customizeCfg(&cfg)
+	}
+	srv, err := servicekit.New(cfg,
+		servicekit.WithLogWriter(io.Discard),
+		servicekit.WithAccessLog(false),
+		servicekit.WithMetrics(false),
+	)
+	if err != nil {
+		t.Fatalf("new servicekit server: %v", err)
+	}
+	env.server = srv
+	opts.Auth = srv
 	apiHandler, err := Register(srv.Echo, env.store, signer, opts)
 	if err != nil {
 		t.Fatalf("register routes: %v", err)

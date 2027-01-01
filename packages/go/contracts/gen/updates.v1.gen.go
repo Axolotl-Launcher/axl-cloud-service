@@ -16,13 +16,19 @@ import (
 
 // Defines values for GithubWebhookAcceptedStatus.
 const (
-	GithubWebhookAcceptedStatusAccepted GithubWebhookAcceptedStatus = "accepted"
+	GithubWebhookAcceptedStatusAccepted  GithubWebhookAcceptedStatus = "accepted"
+	GithubWebhookAcceptedStatusDuplicate GithubWebhookAcceptedStatus = "duplicate"
+	GithubWebhookAcceptedStatusIgnored   GithubWebhookAcceptedStatus = "ignored"
 )
 
 // Valid indicates whether the value is a known member of the GithubWebhookAcceptedStatus enum.
 func (e GithubWebhookAcceptedStatus) Valid() bool {
 	switch e {
 	case GithubWebhookAcceptedStatusAccepted:
+		return true
+	case GithubWebhookAcceptedStatusDuplicate:
+		return true
+	case GithubWebhookAcceptedStatusIgnored:
 		return true
 	default:
 		return false
@@ -59,6 +65,72 @@ func (e HealthResponseStatus) Valid() bool {
 	}
 }
 
+// Defines values for LegacyCleanupResponseStatus.
+const (
+	LegacyCleanupResponseStatusDeleted LegacyCleanupResponseStatus = "deleted"
+)
+
+// Valid indicates whether the value is a known member of the LegacyCleanupResponseStatus enum.
+func (e LegacyCleanupResponseStatus) Valid() bool {
+	switch e {
+	case LegacyCleanupResponseStatusDeleted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LegacyDeleteResponseStatus.
+const (
+	LegacyDeleteResponseStatusDeleted LegacyDeleteResponseStatus = "deleted"
+)
+
+// Valid indicates whether the value is a known member of the LegacyDeleteResponseStatus enum.
+func (e LegacyDeleteResponseStatus) Valid() bool {
+	switch e {
+	case LegacyDeleteResponseStatusDeleted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LegacyStatusResponseStatus.
+const (
+	LegacyStatusResponseStatusPublished LegacyStatusResponseStatus = "published"
+	LegacyStatusResponseStatusRevoked   LegacyStatusResponseStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the LegacyStatusResponseStatus enum.
+func (e LegacyStatusResponseStatus) Valid() bool {
+	switch e {
+	case LegacyStatusResponseStatusPublished:
+		return true
+	case LegacyStatusResponseStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LegacyUpdateChannel.
+const (
+	LegacyUpdateChannelBeta    LegacyUpdateChannel = "beta"
+	LegacyUpdateChannelRelease LegacyUpdateChannel = "release"
+)
+
+// Valid indicates whether the value is a known member of the LegacyUpdateChannel enum.
+func (e LegacyUpdateChannel) Valid() bool {
+	switch e {
+	case LegacyUpdateChannelBeta:
+		return true
+	case LegacyUpdateChannelRelease:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RecheckReason.
 const (
 	RecheckReasonArtifactUnavailable   RecheckReason = "artifact_unavailable"
@@ -77,6 +149,30 @@ func (e RecheckReason) Valid() bool {
 	case RecheckReasonRevoked:
 		return true
 	case RecheckReasonUnverifiable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReleaseTaskState.
+const (
+	ReleaseTaskStateFailed    ReleaseTaskState = "failed"
+	ReleaseTaskStatePending   ReleaseTaskState = "pending"
+	ReleaseTaskStateRunning   ReleaseTaskState = "running"
+	ReleaseTaskStateSucceeded ReleaseTaskState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseTaskState enum.
+func (e ReleaseTaskState) Valid() bool {
+	switch e {
+	case ReleaseTaskStateFailed:
+		return true
+	case ReleaseTaskStatePending:
+		return true
+	case ReleaseTaskStateRunning:
+		return true
+	case ReleaseTaskStateSucceeded:
 		return true
 	default:
 		return false
@@ -386,16 +482,29 @@ type ClientContextError struct {
 	MissingFields *[]string `json:"missing_fields,omitempty"`
 }
 
-// GithubWebhookAccepted Acknowledgement of an accepted GitHub webhook delivery.
+// GithubWebhookAccepted Acknowledgement of a release webhook delivery (GitHub or legacy).
 type GithubWebhookAccepted struct {
-	// DeliveryId GitHub delivery identifier from `X-GitHub-Delivery`.
+	// DeliveryId Optional GitHub delivery identifier retained for compatibility.
 	DeliveryId *string `json:"delivery_id,omitempty"`
 
-	// Status Always `accepted`.
+	// Reason Machine-readable reason for an `ignored` outcome.
+	//
+	// Examples: draft, unrecognized_tag, no_artifacts
+	Reason *string `json:"reason,omitempty"`
+
+	// ReleaseId Release identifier recorded for an `accepted` release.
+	ReleaseId *int64 `json:"release_id,omitempty"`
+
+	// Status Ingestion outcome: `accepted` created a pending version with release tasks, `duplicate` matched an existing release without creating new tasks, and `ignored` reports an event that does not create a release.
 	Status GithubWebhookAcceptedStatus `json:"status"`
+
+	// Version Version string for `accepted` and `duplicate` outcomes.
+	//
+	// Examples: 1.9.4
+	Version *string `json:"version,omitempty"`
 }
 
-// GithubWebhookAcceptedStatus Always `accepted`.
+// GithubWebhookAcceptedStatus Ingestion outcome: `accepted` created a pending version with release tasks, `duplicate` matched an existing release without creating new tasks, and `ignored` reports an event that does not create a release.
 type GithubWebhookAcceptedStatus string
 
 // GithubWebhookPayload Raw GitHub webhook JSON payload; validated against the HMAC-SHA256 signature.
@@ -435,6 +544,388 @@ type InvalidField struct {
 	Reason string `json:"reason"`
 }
 
+// LegacyAdminRequest Legacy admin request metadata; unknown fields are ignored.
+type LegacyAdminRequest struct {
+	// Operator Operator recorded in the audit log; defaults to `admin`.
+	Operator *string `json:"operator,omitempty"`
+
+	// Reason Optional reason recorded in the audit log.
+	Reason               *string        `json:"reason,omitempty"`
+	AdditionalProperties map[string]any `json:"-"`
+}
+
+// LegacyArtifact Legacy artifact document embedded in version responses.
+type LegacyArtifact struct {
+	// Architecture CPU architecture identifier.
+	Architecture string `json:"architecture"`
+
+	// ContentType Content type served for the artifact.
+	ContentType string `json:"content_type"`
+
+	// DisplayName Display name of the artifact.
+	DisplayName string `json:"display_name"`
+
+	// Filename File name of the artifact.
+	Filename string `json:"filename"`
+
+	// IsPublic Whether the artifact is public.
+	IsPublic bool `json:"is_public"`
+
+	// Kind Artifact kind.
+	Kind string `json:"kind"`
+
+	// Platform Legacy platform identifier, for example `windows` or `macos`.
+	Platform string `json:"platform"`
+
+	// RelativePath Path relative to the distribution root.
+	RelativePath string `json:"relative_path"`
+
+	// Sha256 SHA-256 digest of the artifact.
+	Sha256 string `json:"sha256"`
+
+	// Signature Updater signature; null when not available.
+	Signature *string `json:"signature"`
+
+	// SignatureFilename Companion signature file name; null when not available.
+	SignatureFilename *string `json:"signature_filename"`
+
+	// Size Size of the artifact in bytes.
+	Size int64 `json:"size"`
+
+	// SortOrder Sort order within the version.
+	SortOrder int `json:"sort_order"`
+
+	// TargetPlatforms Legacy updater target identifiers.
+	TargetPlatforms []string `json:"target_platforms"`
+
+	// Variant Artifact variant label.
+	Variant string `json:"variant"`
+}
+
+// LegacyAuditLog One legacy administration audit log entry.
+type LegacyAuditLog struct {
+	// Action Action name, for example `revoke` or `update_version`.
+	Action string `json:"action"`
+
+	// Channel Legacy channel recorded for the mutation.
+	Channel string `json:"channel"`
+
+	// CreatedAt Time the audit entry was recorded.
+	CreatedAt time.Time `json:"created_at"`
+
+	// IpAddress Recorded client IP address.
+	IpAddress string `json:"ip_address"`
+
+	// Operator Operator that performed the mutation.
+	Operator string `json:"operator"`
+
+	// Reason Operator-supplied reason.
+	Reason string `json:"reason"`
+
+	// RequestId Request correlation identifier.
+	RequestId string `json:"request_id"`
+
+	// Version Affected version string.
+	Version string `json:"version"`
+}
+
+// LegacyAuditLogList Legacy administration audit log entries ordered newest first.
+type LegacyAuditLogList struct {
+	Logs []LegacyAuditLog `json:"logs"`
+}
+
+// LegacyCleanupResponse Result of a legacy cleanup acknowledgement.
+type LegacyCleanupResponse struct {
+	// FilesCleanupPending Whether storage file cleanup remains pending.
+	FilesCleanupPending bool `json:"files_cleanup_pending"`
+
+	// Idempotent Always true for cleanup.
+	Idempotent bool `json:"idempotent"`
+
+	// Status Always `deleted`.
+	Status LegacyCleanupResponseStatus `json:"status"`
+
+	// Version Cleaned-up version string.
+	Version string `json:"version"`
+}
+
+// LegacyCleanupResponseStatus Always `deleted`.
+type LegacyCleanupResponseStatus string
+
+// LegacyDeleteResponse Result of a legacy version deletion.
+type LegacyDeleteResponse struct {
+	// ChannelPointers Removed channel pointer map.
+	ChannelPointers map[string]any `json:"channel_pointers"`
+
+	// DeletedArtifacts Number of artifact rows deleted.
+	DeletedArtifacts int `json:"deleted_artifacts"`
+
+	// DeletedWebhookEvents Number of webhook event rows deleted.
+	DeletedWebhookEvents int `json:"deleted_webhook_events"`
+
+	// FilesCleanupPending Whether storage file cleanup remains pending.
+	FilesCleanupPending bool `json:"files_cleanup_pending"`
+
+	// Idempotent Whether the delete was a no-op.
+	Idempotent bool `json:"idempotent"`
+
+	// Status Always `deleted`.
+	Status LegacyDeleteResponseStatus `json:"status"`
+
+	// Version Deleted version string.
+	Version string `json:"version"`
+}
+
+// LegacyDeleteResponseStatus Always `deleted`.
+type LegacyDeleteResponseStatus string
+
+// LegacyDownload Legacy downloadable artifact entry.
+type LegacyDownload struct {
+	// Architecture CPU architecture identifier.
+	Architecture string `json:"architecture"`
+
+	// DisplayName Display name of the artifact.
+	DisplayName string `json:"display_name"`
+
+	// Filename File name of the artifact.
+	Filename string `json:"filename"`
+
+	// Id Stable artifact identifier.
+	Id string `json:"id"`
+
+	// Kind Artifact kind.
+	Kind string `json:"kind"`
+
+	// Label Display label; display name when set, otherwise filename.
+	Label string `json:"label"`
+
+	// Platform Legacy platform identifier.
+	Platform string `json:"platform"`
+
+	// Sha256 SHA-256 digest of the artifact.
+	Sha256 string `json:"sha256"`
+
+	// Signature Updater signature; null when not available.
+	Signature *string `json:"signature"`
+
+	// SignatureFilename Companion signature file name; null when not available.
+	SignatureFilename *string `json:"signature_filename"`
+
+	// Size Size of the artifact in bytes.
+	Size int64 `json:"size"`
+
+	// SortOrder Sort order within the version.
+	SortOrder int `json:"sort_order"`
+
+	// TargetPlatforms Legacy updater target identifiers.
+	TargetPlatforms []string `json:"target_platforms"`
+
+	// Url Download URL for the artifact.
+	Url string `json:"url"`
+
+	// Variant Artifact variant label.
+	Variant string `json:"variant"`
+}
+
+// LegacyDownloadCatalog Legacy download catalog for one version.
+type LegacyDownloadCatalog struct {
+	// Channel Legacy launcher channel selector.
+	Channel   LegacyUpdateChannel `json:"channel"`
+	Downloads []LegacyDownload    `json:"downloads"`
+
+	// ForceUpdate Whether forced update is enabled.
+	ForceUpdate bool `json:"force_update"`
+
+	// PublishedAt Publication time; null while not published.
+	PublishedAt *time.Time `json:"published_at"`
+
+	// Status Lifecycle status of a release catalog version.
+	Status VersionStatus `json:"status"`
+
+	// Version Version of the catalog.
+	Version string `json:"version"`
+}
+
+// LegacyForceUpdateRequest Legacy force-update request body.
+type LegacyForceUpdateRequest struct {
+	// ForceUpdate Whether forced update should be enabled.
+	ForceUpdate bool `json:"force_update"`
+
+	// Operator Operator recorded in the audit log; defaults to `admin`.
+	Operator *string `json:"operator,omitempty"`
+
+	// Reason Optional reason recorded in the audit log.
+	Reason               *string        `json:"reason,omitempty"`
+	AdditionalProperties map[string]any `json:"-"`
+}
+
+// LegacyForceUpdateResponse Result of a legacy force-update change.
+type LegacyForceUpdateResponse struct {
+	// ForceUpdate Resulting force-update flag.
+	ForceUpdate bool `json:"force_update"`
+
+	// Idempotent True when the requested flag already matched the current state.
+	Idempotent bool `json:"idempotent"`
+
+	// Status Lifecycle status of a release catalog version.
+	Status VersionStatus `json:"status"`
+
+	// Version Affected version string.
+	Version string `json:"version"`
+}
+
+// LegacyRevokeRequest Legacy revoke request metadata and optional revocation notice.
+type LegacyRevokeRequest struct {
+	// Notice Optional revocation notice fields; all values must be strings.
+	Notice *struct {
+		// AdvisoryUrl Advisory URL.
+		AdvisoryUrl *string `json:"advisory_url,omitempty"`
+
+		// Impact Revocation impact description.
+		Impact *string `json:"impact,omitempty"`
+
+		// Remediation Remediation guidance.
+		Remediation *string `json:"remediation,omitempty"`
+
+		// Title Revocation notice title.
+		Title *string `json:"title,omitempty"`
+	} `json:"notice,omitempty"`
+
+	// Operator Operator recorded in the audit log; defaults to `admin`.
+	Operator *string `json:"operator,omitempty"`
+
+	// Reason Optional reason recorded in the audit log.
+	Reason               *string        `json:"reason,omitempty"`
+	AdditionalProperties map[string]any `json:"-"`
+}
+
+// LegacyStatusResponse Result of a legacy revoke or restore operation.
+type LegacyStatusResponse struct {
+	// Status Resulting lifecycle status.
+	Status LegacyStatusResponseStatus `json:"status"`
+
+	// Version Affected version string.
+	Version string `json:"version"`
+}
+
+// LegacyStatusResponseStatus Resulting lifecycle status.
+type LegacyStatusResponseStatus string
+
+// LegacyUpdateChannel Legacy launcher channel selector.
+type LegacyUpdateChannel string
+
+// LegacyVersion Legacy version document returned by `/api/versions*`.
+type LegacyVersion struct {
+	Artifacts []LegacyArtifact `json:"artifacts"`
+
+	// Channel Legacy launcher channel selector.
+	Channel LegacyUpdateChannel `json:"channel"`
+
+	// ForceUpdate Whether forced update is enabled.
+	ForceUpdate bool `json:"force_update"`
+
+	// MinimumVersion Minimum version required to update; null when unrestricted.
+	MinimumVersion *string `json:"minimum_version"`
+
+	// Notes Release notes.
+	Notes string `json:"notes"`
+
+	// PublishedAt Publication time; null while not published.
+	PublishedAt *time.Time `json:"published_at"`
+
+	// ReleaseId Source release identifier as a string; empty when unknown.
+	ReleaseId string `json:"release_id"`
+
+	// ReleaseTag Source release tag; empty when unknown.
+	ReleaseTag string `json:"release_tag"`
+
+	// Status Lifecycle status of a release catalog version.
+	Status VersionStatus `json:"status"`
+
+	// Version Normalized SemVer version string.
+	Version string `json:"version"`
+}
+
+// LegacyVersionList Legacy version list ordered by SemVer descending.
+type LegacyVersionList struct {
+	Versions []LegacyVersion `json:"versions"`
+}
+
+// LegacyWebhookPayload Legacy release webhook JSON payload. Unknown fields are ignored and the raw body is authenticated by timestamp and HMAC-SHA256 signature.
+type LegacyWebhookPayload struct {
+	// Catalog Optional explicit artifact catalog overriding automatic asset classification.
+	Catalog *LegacyWebhookPayload_Catalog `json:"catalog,omitempty"`
+
+	// Channel Release channel.
+	Channel *UpdateChannel `json:"channel,omitempty"`
+
+	// EventId Optional caller-supplied event identifier.
+	EventId *string `json:"event_id,omitempty"`
+
+	// ForceUpdate Whether clients are forced to update to the ingested version.
+	ForceUpdate *bool `json:"force_update,omitempty"`
+
+	// Release Release metadata embedded in the webhook payload.
+	Release LegacyWebhookPayload_Release `json:"release"`
+
+	// Tag Git tag; must equal `version` or `v` + `version`. Defaults to `v` + `version`.
+	Tag *string `json:"tag,omitempty"`
+
+	// Version Normalized SemVer version; inferred from `tag` when omitted.
+	//
+	// Examples: 1.9.4
+	Version              *string        `json:"version,omitempty"`
+	AdditionalProperties map[string]any `json:"-"`
+}
+
+// LegacyWebhookPayload_Catalog Optional explicit artifact catalog overriding automatic asset classification.
+type LegacyWebhookPayload_Catalog struct {
+	// Artifacts Optional catalog artifacts with `filename`, `kind`, `platform`, `architecture`, `targetPlatforms` / `target_platforms`, `signatureFilename` / `signature_filename`, `variant`, `display_name`, `sort_order` and `is_public`.
+	Artifacts *[]map[string]any `json:"artifacts,omitempty"`
+
+	// Files Optional catalog files with `filename`, nullable `size`, `sha256` and `downloadUrl`.
+	Files *[]map[string]any `json:"files,omitempty"`
+
+	// Version Version the catalog applies to; mismatches fall back to asset classification.
+	Version              *string        `json:"version,omitempty"`
+	AdditionalProperties map[string]any `json:"-"`
+}
+
+// LegacyWebhookPayload_Release_Assets_Item defines model for LegacyWebhookPayload.Release.Assets.Item.
+type LegacyWebhookPayload_Release_Assets_Item struct {
+	BrowserDownloadUrl   *string        `json:"browser_download_url,omitempty"`
+	ContentType          *string        `json:"content_type,omitempty"`
+	Digest               *string        `json:"digest,omitempty"`
+	Name                 *string        `json:"name,omitempty"`
+	Size                 *int64         `json:"size,omitempty"`
+	AdditionalProperties map[string]any `json:"-"`
+}
+
+// LegacyWebhookPayload_Release Release metadata embedded in the webhook payload.
+type LegacyWebhookPayload_Release struct {
+	// Assets GitHub-style release assets used for automatic artifact classification.
+	Assets *[]LegacyWebhookPayload_Release_Assets_Item `json:"assets,omitempty"`
+
+	// Body Release notes.
+	Body *string `json:"body,omitempty"`
+
+	// Draft Draft releases are acknowledged and ignored.
+	Draft *bool `json:"draft,omitempty"`
+
+	// Id Positive release identifier used for deduplication.
+	Id int64 `json:"id"`
+
+	// Name Release title; defaults to `Axolotl <version>`.
+	Name *string `json:"name,omitempty"`
+
+	// PublishedAt Optional release publication timestamp.
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+
+	// TagName Git tag of the release; must match `tag` when present.
+	TagName              *string        `json:"tag_name,omitempty"`
+	AdditionalProperties map[string]any `json:"-"`
+}
+
 // MinSupportedRule Minimum supported version rule for a channel and platform target.
 type MinSupportedRule struct {
 	// Channel Release channel.
@@ -444,6 +935,11 @@ type MinSupportedRule struct {
 	//
 	// Examples: 1.8.0
 	MinVersion string `json:"min_version"`
+
+	// PackageKind Package kind the rule applies to; omitted when the rule applies to every package kind (`*`).
+	//
+	// Examples: installer
+	PackageKind *string `json:"package_kind,omitempty"`
 
 	// Revision Monotonic rule revision used for optimistic concurrency (`If-Match`).
 	Revision int `json:"revision"`
@@ -457,12 +953,30 @@ type MinSupportedRule struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// MinSupportedRuleList All minimum-supported version rules stored by the service.
+type MinSupportedRuleList struct {
+	// Rules Rules ordered by channel, target and package kind.
+	Rules []MinSupportedRule `json:"rules"`
+}
+
 // MinSupportedRuleWrite defines model for MinSupportedRuleWrite.
 type MinSupportedRuleWrite struct {
 	// MinVersion Minimum supported version for the channel and target.
 	//
 	// Examples: 1.8.0
 	MinVersion string `json:"min_version"`
+}
+
+// PlatformReadiness Artifact readiness summary for one platform.
+type PlatformReadiness struct {
+	// Artifacts Number of artifacts represented for the platform.
+	Artifacts int `json:"artifacts"`
+
+	// Ready True when at least one artifact for the platform is ready.
+	Ready bool `json:"ready"`
+
+	// ReadyArtifacts Number of artifacts marked ready for the platform.
+	ReadyArtifacts int `json:"ready_artifacts"`
 }
 
 // RecheckReason Why a staged update is no longer installable.
@@ -496,6 +1010,58 @@ type RecheckResponse struct {
 	// Recommendation Latest recommendation when one exists; may differ from the staged update.
 	Recommendation *UpdateRecommendation `json:"recommendation"`
 }
+
+// ReleaseTask Asynchronous release pipeline task attached to a version.
+type ReleaseTask struct {
+	// Attempts Number of execution attempts started for the task.
+	Attempts int `json:"attempts"`
+
+	// CreatedAt Time the task was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// FinishedAt Time the task finished; omitted while the task has not finished.
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+
+	// Id Stable release task identifier.
+	Id string `json:"id"`
+
+	// LastError Last error message recorded for the task; empty when none.
+	LastError string `json:"last_error"`
+
+	// Log Captured task log output.
+	Log string `json:"log"`
+
+	// Plugin Task plugin name, for example `assets.stage`, `artifact.verify` or `assets.prune`.
+	//
+	// Examples: assets.stage
+	Plugin string `json:"plugin"`
+
+	// Position Execution order of the task within the version pipeline.
+	Position int `json:"position"`
+
+	// Required Whether the task must succeed for the version to be ready.
+	Required bool `json:"required"`
+
+	// State Lifecycle state of a release pipeline task.
+	State ReleaseTaskState `json:"state"`
+
+	// UpdatedAt Time the task was last updated.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// Version Version the task belongs to.
+	//
+	// Examples: 1.9.4
+	Version string `json:"version"`
+}
+
+// ReleaseTaskList Release tasks of a version.
+type ReleaseTaskList struct {
+	// Tasks Release tasks ordered by position.
+	Tasks []ReleaseTask `json:"tasks"`
+}
+
+// ReleaseTaskState Lifecycle state of a release pipeline task.
+type ReleaseTaskState string
 
 // RepairBlock Rollback or repair guidance when the installed version is no longer acceptable.
 type RepairBlock struct {
@@ -677,6 +1243,74 @@ type UpdateRecommendation struct {
 // UpgradeMethod How the recommended version should be installed.
 type UpgradeMethod string
 
+// VersionDetail Full release catalog version detail returned by the administration endpoint.
+type VersionDetail struct {
+	// Artifacts Artifacts attached to the version.
+	Artifacts []ArtifactSummary `json:"artifacts"`
+
+	// Channels Release channels the version belongs to.
+	Channels []UpdateChannel `json:"channels"`
+
+	// CreatedAt Time the version was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// ForceUpdate Whether clients are forced to update to this version.
+	ForceUpdate bool `json:"force_update"`
+
+	// MinimumVersion Optional minimum version clients may update from; null when unrestricted.
+	MinimumVersion *string `json:"minimum_version"`
+
+	// Notes Release notes in Markdown.
+	Notes string `json:"notes"`
+
+	// Plans Rollout plans configured for the version.
+	Plans []ChannelPlan `json:"plans"`
+
+	// PublishedAt Time of publication; null while the version is a draft or pending.
+	PublishedAt *time.Time `json:"published_at"`
+
+	// Readiness Task and per-platform artifact readiness summary for a version.
+	Readiness VersionReadiness `json:"readiness"`
+
+	// Revision Monotonic document revision used for optimistic concurrency (`If-Match`).
+	Revision int `json:"revision"`
+
+	// RevocationAdvisoryUrl Optional advisory URL included in revocation notices.
+	RevocationAdvisoryUrl *string `json:"revocation_advisory_url,omitempty"`
+
+	// RevocationImpact Optional revocation impact description shown to clients.
+	RevocationImpact *string `json:"revocation_impact,omitempty"`
+
+	// RevocationRemediation Optional revocation remediation guidance shown to clients.
+	RevocationRemediation *string `json:"revocation_remediation,omitempty"`
+
+	// RevocationTitle Optional revocation notice title shown to clients.
+	RevocationTitle *string `json:"revocation_title,omitempty"`
+
+	// RevokeReason Optional operator reason recorded when the version was revoked.
+	RevokeReason *string `json:"revoke_reason,omitempty"`
+
+	// RevokedAt Time of revocation; null when the version has not been revoked.
+	RevokedAt *time.Time `json:"revoked_at"`
+
+	// Status Lifecycle status of a release catalog version.
+	Status VersionStatus `json:"status"`
+
+	// Tasks Release pipeline tasks; omitted when the version has no tasks.
+	Tasks *[]ReleaseTask `json:"tasks,omitempty"`
+
+	// Title Release title.
+	Title string `json:"title"`
+
+	// UpdatedAt Time the version was last updated.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// Version Normalized SemVer version string.
+	//
+	// Examples: 1.9.4
+	Version string `json:"version"`
+}
+
 // VersionPage Cursor-paginated version list for administrators.
 type VersionPage struct {
 	Items []VersionSummary `json:"items"`
@@ -688,6 +1322,32 @@ type VersionPage struct {
 // VersionPlanList defines model for VersionPlanList.
 type VersionPlanList struct {
 	Plans []ChannelPlan `json:"plans"`
+}
+
+// VersionReadiness Task and per-platform artifact readiness summary for a version.
+type VersionReadiness struct {
+	// Platforms Readiness summary keyed by platform identifier.
+	Platforms map[string]PlatformReadiness `json:"platforms"`
+
+	// Ready True when every required task succeeded and every represented platform has at least one ready artifact.
+	Ready bool `json:"ready"`
+
+	// RequiredSucceeded Number of required tasks that succeeded.
+	RequiredSucceeded int `json:"required_succeeded"`
+
+	// RequiredTasks Number of required tasks for the version.
+	RequiredTasks int `json:"required_tasks"`
+
+	// Status Lifecycle status of a release catalog version.
+	Status VersionStatus `json:"status"`
+
+	// Tasks Release tasks ordered by position.
+	Tasks []ReleaseTask `json:"tasks"`
+
+	// Version Normalized SemVer version string.
+	//
+	// Examples: 1.9.4
+	Version string `json:"version"`
 }
 
 // VersionStatus Lifecycle status of a release catalog version.
@@ -790,16 +1450,52 @@ type XAxlSourceParam = string
 // XAxlVersionParam Examples: 1.9.4
 type XAxlVersionParam = string
 
+// LegacyAdminListAuditLogsParams defines parameters for LegacyAdminListAuditLogs.
+type LegacyAdminListAuditLogsParams struct {
+	// Limit Maximum number of audit entries to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetLegacyDownloadLatestParams defines parameters for GetLegacyDownloadLatest.
+type GetLegacyDownloadLatestParams struct {
+	// Channel Legacy channel selector; defaults to `release`.
+	Channel *LegacyUpdateChannel `form:"channel,omitempty" json:"channel,omitempty"`
+
+	// IncludeUpdater Include updater artifacts in the download list.
+	IncludeUpdater *bool `form:"include_updater,omitempty" json:"include_updater,omitempty"`
+
+	// IncludeRevoked Include revoked versions; requires an admin bearer token.
+	IncludeRevoked *bool `form:"include_revoked,omitempty" json:"include_revoked,omitempty"`
+}
+
+// GetLegacyDownloadVersionParams defines parameters for GetLegacyDownloadVersion.
+type GetLegacyDownloadVersionParams struct {
+	// IncludeUpdater Include updater artifacts in the download list.
+	IncludeUpdater *bool `form:"include_updater,omitempty" json:"include_updater,omitempty"`
+
+	// IncludeRevoked Include a revoked version; requires an admin bearer token.
+	IncludeRevoked *bool `form:"include_revoked,omitempty" json:"include_revoked,omitempty"`
+}
+
+// ReceiveLegacyReleaseWebhookParams defines parameters for ReceiveLegacyReleaseWebhook.
+type ReceiveLegacyReleaseWebhookParams struct {
+	// XWebhookTimestamp Unix timestamp in seconds; must be within the configured maximum clock skew.
+	XWebhookTimestamp string `json:"X-Webhook-Timestamp"`
+
+	// XWebhookSignature HMAC-SHA256 signature of `timestamp + "." + rawBody`, formatted as `sha256=<hex>`.
+	XWebhookSignature string `json:"X-Webhook-Signature"`
+}
+
 // ReceiveGithubWebhookParams defines parameters for ReceiveGithubWebhook.
 type ReceiveGithubWebhookParams struct {
 	// XHubSignature256 GitHub HMAC-SHA256 signature of the raw request body, formatted as `sha256=<hex>`.
 	XHubSignature256 string `json:"X-Hub-Signature-256"`
 
-	// XGitHubEvent GitHub webhook event name, for example `release`.
-	XGitHubEvent string `json:"X-GitHub-Event"`
+	// XGitHubEvent GitHub webhook event name; when present it must be `release`, otherwise the delivery is ignored.
+	XGitHubEvent *string `json:"X-GitHub-Event,omitempty"`
 
-	// XGitHubDelivery Unique delivery identifier used to deduplicate redelivered webhooks.
-	XGitHubDelivery string `json:"X-GitHub-Delivery"`
+	// XGitHubDelivery Optional GitHub delivery identifier; release ingestion deduplicates by release id and SemVer version.
+	XGitHubDelivery *string `json:"X-GitHub-Delivery,omitempty"`
 }
 
 // GetLatestManifestParams defines parameters for GetLatestManifest.
@@ -832,10 +1528,25 @@ type GetLatestManifestParamsChannel string
 // GetLatestManifestParamsXAxolotlChannel defines parameters for GetLatestManifest.
 type GetLatestManifestParamsXAxolotlChannel string
 
+// AdminPutMinSupportedPackageKindParams defines parameters for AdminPutMinSupportedPackageKind.
+type AdminPutMinSupportedPackageKindParams struct {
+	// IfMatch Current revision entity tag, for example `"3"`.
+	IfMatch IfMatchParam `json:"If-Match"`
+
+	// XAxlOperator Operator recorded in the audit log; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
+}
+
 // AdminPutMinSupportedParams defines parameters for AdminPutMinSupported.
 type AdminPutMinSupportedParams struct {
 	// IfMatch Current revision entity tag, for example `"3"`.
 	IfMatch IfMatchParam `json:"If-Match"`
+}
+
+// AdminRetryReleaseTaskParams defines parameters for AdminRetryReleaseTask.
+type AdminRetryReleaseTaskParams struct {
+	// XAxlOperator Operator recorded in the audit log; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
 }
 
 // AdminListVersionsParams defines parameters for AdminListVersions.
@@ -952,8 +1663,29 @@ type RecheckUpdateParams struct {
 // RecheckUpdateParamsXAxlPriority defines parameters for RecheckUpdate.
 type RecheckUpdateParamsXAxlPriority string
 
+// LegacyAdminDeleteVersionJSONRequestBody defines body for LegacyAdminDeleteVersion for application/json ContentType.
+type LegacyAdminDeleteVersionJSONRequestBody = LegacyAdminRequest
+
+// LegacyAdminCleanupVersionJSONRequestBody defines body for LegacyAdminCleanupVersion for application/json ContentType.
+type LegacyAdminCleanupVersionJSONRequestBody = LegacyAdminRequest
+
+// LegacyAdminForceUpdateVersionJSONRequestBody defines body for LegacyAdminForceUpdateVersion for application/json ContentType.
+type LegacyAdminForceUpdateVersionJSONRequestBody = LegacyForceUpdateRequest
+
+// LegacyAdminRestoreVersionJSONRequestBody defines body for LegacyAdminRestoreVersion for application/json ContentType.
+type LegacyAdminRestoreVersionJSONRequestBody = LegacyAdminRequest
+
+// LegacyAdminRevokeVersionJSONRequestBody defines body for LegacyAdminRevokeVersion for application/json ContentType.
+type LegacyAdminRevokeVersionJSONRequestBody = LegacyRevokeRequest
+
+// ReceiveLegacyReleaseWebhookJSONRequestBody defines body for ReceiveLegacyReleaseWebhook for application/json ContentType.
+type ReceiveLegacyReleaseWebhookJSONRequestBody = LegacyWebhookPayload
+
 // ReceiveGithubWebhookJSONRequestBody defines body for ReceiveGithubWebhook for application/json ContentType.
 type ReceiveGithubWebhookJSONRequestBody = GithubWebhookPayload
+
+// AdminPutMinSupportedPackageKindJSONRequestBody defines body for AdminPutMinSupportedPackageKind for application/json ContentType.
+type AdminPutMinSupportedPackageKindJSONRequestBody = MinSupportedRuleWrite
 
 // AdminPutMinSupportedJSONRequestBody defines body for AdminPutMinSupported for application/json ContentType.
 type AdminPutMinSupportedJSONRequestBody = MinSupportedRuleWrite
@@ -1056,6 +1788,821 @@ func (a GithubWebhookPayload) MarshalJSON() ([]byte, error) {
 		object["release"], err = runtime.JSONMarshal(a.Release)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'release': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
+// Getter for additional properties for LegacyAdminRequest. Returns the specified
+// element and whether it was found
+func (a LegacyAdminRequest) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for LegacyAdminRequest
+func (a *LegacyAdminRequest) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for LegacyAdminRequest to handle AdditionalProperties
+func (a *LegacyAdminRequest) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["operator"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Operator)
+		if err != nil {
+			return fmt.Errorf("error reading 'operator': %w", err)
+		}
+		delete(object, "operator")
+	}
+
+	if raw, found := object["reason"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Reason)
+		if err != nil {
+			return fmt.Errorf("error reading 'reason': %w", err)
+		}
+		delete(object, "reason")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for LegacyAdminRequest to handle AdditionalProperties
+func (a LegacyAdminRequest) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Operator != nil {
+		object["operator"], err = runtime.JSONMarshal(a.Operator)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'operator': %w", err)
+		}
+	}
+
+	if a.Reason != nil {
+		object["reason"], err = runtime.JSONMarshal(a.Reason)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'reason': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
+// Getter for additional properties for LegacyForceUpdateRequest. Returns the specified
+// element and whether it was found
+func (a LegacyForceUpdateRequest) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for LegacyForceUpdateRequest
+func (a *LegacyForceUpdateRequest) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for LegacyForceUpdateRequest to handle AdditionalProperties
+func (a *LegacyForceUpdateRequest) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["force_update"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.ForceUpdate)
+		if err != nil {
+			return fmt.Errorf("error reading 'force_update': %w", err)
+		}
+		delete(object, "force_update")
+	}
+
+	if raw, found := object["operator"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Operator)
+		if err != nil {
+			return fmt.Errorf("error reading 'operator': %w", err)
+		}
+		delete(object, "operator")
+	}
+
+	if raw, found := object["reason"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Reason)
+		if err != nil {
+			return fmt.Errorf("error reading 'reason': %w", err)
+		}
+		delete(object, "reason")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for LegacyForceUpdateRequest to handle AdditionalProperties
+func (a LegacyForceUpdateRequest) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	object["force_update"], err = runtime.JSONMarshal(a.ForceUpdate)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'force_update': %w", err)
+	}
+
+	if a.Operator != nil {
+		object["operator"], err = runtime.JSONMarshal(a.Operator)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'operator': %w", err)
+		}
+	}
+
+	if a.Reason != nil {
+		object["reason"], err = runtime.JSONMarshal(a.Reason)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'reason': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
+// Getter for additional properties for LegacyRevokeRequest. Returns the specified
+// element and whether it was found
+func (a LegacyRevokeRequest) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for LegacyRevokeRequest
+func (a *LegacyRevokeRequest) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for LegacyRevokeRequest to handle AdditionalProperties
+func (a *LegacyRevokeRequest) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["notice"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Notice)
+		if err != nil {
+			return fmt.Errorf("error reading 'notice': %w", err)
+		}
+		delete(object, "notice")
+	}
+
+	if raw, found := object["operator"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Operator)
+		if err != nil {
+			return fmt.Errorf("error reading 'operator': %w", err)
+		}
+		delete(object, "operator")
+	}
+
+	if raw, found := object["reason"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Reason)
+		if err != nil {
+			return fmt.Errorf("error reading 'reason': %w", err)
+		}
+		delete(object, "reason")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for LegacyRevokeRequest to handle AdditionalProperties
+func (a LegacyRevokeRequest) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Notice != nil {
+		object["notice"], err = runtime.JSONMarshal(a.Notice)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'notice': %w", err)
+		}
+	}
+
+	if a.Operator != nil {
+		object["operator"], err = runtime.JSONMarshal(a.Operator)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'operator': %w", err)
+		}
+	}
+
+	if a.Reason != nil {
+		object["reason"], err = runtime.JSONMarshal(a.Reason)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'reason': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
+// Getter for additional properties for LegacyWebhookPayload. Returns the specified
+// element and whether it was found
+func (a LegacyWebhookPayload) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for LegacyWebhookPayload
+func (a *LegacyWebhookPayload) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for LegacyWebhookPayload to handle AdditionalProperties
+func (a *LegacyWebhookPayload) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["catalog"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Catalog)
+		if err != nil {
+			return fmt.Errorf("error reading 'catalog': %w", err)
+		}
+		delete(object, "catalog")
+	}
+
+	if raw, found := object["channel"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Channel)
+		if err != nil {
+			return fmt.Errorf("error reading 'channel': %w", err)
+		}
+		delete(object, "channel")
+	}
+
+	if raw, found := object["event_id"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.EventId)
+		if err != nil {
+			return fmt.Errorf("error reading 'event_id': %w", err)
+		}
+		delete(object, "event_id")
+	}
+
+	if raw, found := object["force_update"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.ForceUpdate)
+		if err != nil {
+			return fmt.Errorf("error reading 'force_update': %w", err)
+		}
+		delete(object, "force_update")
+	}
+
+	if raw, found := object["release"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Release)
+		if err != nil {
+			return fmt.Errorf("error reading 'release': %w", err)
+		}
+		delete(object, "release")
+	}
+
+	if raw, found := object["tag"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Tag)
+		if err != nil {
+			return fmt.Errorf("error reading 'tag': %w", err)
+		}
+		delete(object, "tag")
+	}
+
+	if raw, found := object["version"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Version)
+		if err != nil {
+			return fmt.Errorf("error reading 'version': %w", err)
+		}
+		delete(object, "version")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for LegacyWebhookPayload to handle AdditionalProperties
+func (a LegacyWebhookPayload) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Catalog != nil {
+		object["catalog"], err = runtime.JSONMarshal(a.Catalog)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'catalog': %w", err)
+		}
+	}
+
+	if a.Channel != nil {
+		object["channel"], err = runtime.JSONMarshal(a.Channel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'channel': %w", err)
+		}
+	}
+
+	if a.EventId != nil {
+		object["event_id"], err = runtime.JSONMarshal(a.EventId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'event_id': %w", err)
+		}
+	}
+
+	if a.ForceUpdate != nil {
+		object["force_update"], err = runtime.JSONMarshal(a.ForceUpdate)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'force_update': %w", err)
+		}
+	}
+
+	object["release"], err = runtime.JSONMarshal(a.Release)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'release': %w", err)
+	}
+
+	if a.Tag != nil {
+		object["tag"], err = runtime.JSONMarshal(a.Tag)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tag': %w", err)
+		}
+	}
+
+	if a.Version != nil {
+		object["version"], err = runtime.JSONMarshal(a.Version)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'version': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
+// Getter for additional properties for LegacyWebhookPayload_Catalog. Returns the specified
+// element and whether it was found
+func (a LegacyWebhookPayload_Catalog) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for LegacyWebhookPayload_Catalog
+func (a *LegacyWebhookPayload_Catalog) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for LegacyWebhookPayload_Catalog to handle AdditionalProperties
+func (a *LegacyWebhookPayload_Catalog) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["artifacts"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Artifacts)
+		if err != nil {
+			return fmt.Errorf("error reading 'artifacts': %w", err)
+		}
+		delete(object, "artifacts")
+	}
+
+	if raw, found := object["files"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Files)
+		if err != nil {
+			return fmt.Errorf("error reading 'files': %w", err)
+		}
+		delete(object, "files")
+	}
+
+	if raw, found := object["version"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Version)
+		if err != nil {
+			return fmt.Errorf("error reading 'version': %w", err)
+		}
+		delete(object, "version")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for LegacyWebhookPayload_Catalog to handle AdditionalProperties
+func (a LegacyWebhookPayload_Catalog) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Artifacts != nil {
+		object["artifacts"], err = runtime.JSONMarshal(a.Artifacts)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'artifacts': %w", err)
+		}
+	}
+
+	if a.Files != nil {
+		object["files"], err = runtime.JSONMarshal(a.Files)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'files': %w", err)
+		}
+	}
+
+	if a.Version != nil {
+		object["version"], err = runtime.JSONMarshal(a.Version)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'version': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
+// Getter for additional properties for LegacyWebhookPayload_Release_Assets_Item. Returns the specified
+// element and whether it was found
+func (a LegacyWebhookPayload_Release_Assets_Item) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for LegacyWebhookPayload_Release_Assets_Item
+func (a *LegacyWebhookPayload_Release_Assets_Item) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for LegacyWebhookPayload_Release_Assets_Item to handle AdditionalProperties
+func (a *LegacyWebhookPayload_Release_Assets_Item) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["browser_download_url"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.BrowserDownloadUrl)
+		if err != nil {
+			return fmt.Errorf("error reading 'browser_download_url': %w", err)
+		}
+		delete(object, "browser_download_url")
+	}
+
+	if raw, found := object["content_type"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.ContentType)
+		if err != nil {
+			return fmt.Errorf("error reading 'content_type': %w", err)
+		}
+		delete(object, "content_type")
+	}
+
+	if raw, found := object["digest"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Digest)
+		if err != nil {
+			return fmt.Errorf("error reading 'digest': %w", err)
+		}
+		delete(object, "digest")
+	}
+
+	if raw, found := object["name"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Name)
+		if err != nil {
+			return fmt.Errorf("error reading 'name': %w", err)
+		}
+		delete(object, "name")
+	}
+
+	if raw, found := object["size"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Size)
+		if err != nil {
+			return fmt.Errorf("error reading 'size': %w", err)
+		}
+		delete(object, "size")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for LegacyWebhookPayload_Release_Assets_Item to handle AdditionalProperties
+func (a LegacyWebhookPayload_Release_Assets_Item) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.BrowserDownloadUrl != nil {
+		object["browser_download_url"], err = runtime.JSONMarshal(a.BrowserDownloadUrl)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'browser_download_url': %w", err)
+		}
+	}
+
+	if a.ContentType != nil {
+		object["content_type"], err = runtime.JSONMarshal(a.ContentType)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'content_type': %w", err)
+		}
+	}
+
+	if a.Digest != nil {
+		object["digest"], err = runtime.JSONMarshal(a.Digest)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'digest': %w", err)
+		}
+	}
+
+	if a.Name != nil {
+		object["name"], err = runtime.JSONMarshal(a.Name)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'name': %w", err)
+		}
+	}
+
+	if a.Size != nil {
+		object["size"], err = runtime.JSONMarshal(a.Size)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'size': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
+// Getter for additional properties for LegacyWebhookPayload_Release. Returns the specified
+// element and whether it was found
+func (a LegacyWebhookPayload_Release) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for LegacyWebhookPayload_Release
+func (a *LegacyWebhookPayload_Release) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for LegacyWebhookPayload_Release to handle AdditionalProperties
+func (a *LegacyWebhookPayload_Release) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["assets"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Assets)
+		if err != nil {
+			return fmt.Errorf("error reading 'assets': %w", err)
+		}
+		delete(object, "assets")
+	}
+
+	if raw, found := object["body"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Body)
+		if err != nil {
+			return fmt.Errorf("error reading 'body': %w", err)
+		}
+		delete(object, "body")
+	}
+
+	if raw, found := object["draft"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Draft)
+		if err != nil {
+			return fmt.Errorf("error reading 'draft': %w", err)
+		}
+		delete(object, "draft")
+	}
+
+	if raw, found := object["id"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Id)
+		if err != nil {
+			return fmt.Errorf("error reading 'id': %w", err)
+		}
+		delete(object, "id")
+	}
+
+	if raw, found := object["name"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Name)
+		if err != nil {
+			return fmt.Errorf("error reading 'name': %w", err)
+		}
+		delete(object, "name")
+	}
+
+	if raw, found := object["published_at"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.PublishedAt)
+		if err != nil {
+			return fmt.Errorf("error reading 'published_at': %w", err)
+		}
+		delete(object, "published_at")
+	}
+
+	if raw, found := object["tag_name"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.TagName)
+		if err != nil {
+			return fmt.Errorf("error reading 'tag_name': %w", err)
+		}
+		delete(object, "tag_name")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for LegacyWebhookPayload_Release to handle AdditionalProperties
+func (a LegacyWebhookPayload_Release) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Assets != nil {
+		object["assets"], err = runtime.JSONMarshal(a.Assets)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'assets': %w", err)
+		}
+	}
+
+	if a.Body != nil {
+		object["body"], err = runtime.JSONMarshal(a.Body)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'body': %w", err)
+		}
+	}
+
+	if a.Draft != nil {
+		object["draft"], err = runtime.JSONMarshal(a.Draft)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'draft': %w", err)
+		}
+	}
+
+	object["id"], err = runtime.JSONMarshal(a.Id)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'id': %w", err)
+	}
+
+	if a.Name != nil {
+		object["name"], err = runtime.JSONMarshal(a.Name)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'name': %w", err)
+		}
+	}
+
+	if a.PublishedAt != nil {
+		object["published_at"], err = runtime.JSONMarshal(a.PublishedAt)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'published_at': %w", err)
+		}
+	}
+
+	if a.TagName != nil {
+		object["tag_name"], err = runtime.JSONMarshal(a.TagName)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tag_name': %w", err)
 		}
 	}
 

@@ -100,6 +100,24 @@ func (e SecurityRuleAction) Valid() bool {
 	}
 }
 
+// Defines values for SecurityRuleStatus.
+const (
+	SecurityRuleStatusActive  SecurityRuleStatus = "active"
+	SecurityRuleStatusRevoked SecurityRuleStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the SecurityRuleStatus enum.
+func (e SecurityRuleStatus) Valid() bool {
+	switch e {
+	case SecurityRuleStatusActive:
+		return true
+	case SecurityRuleStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Advisory Security advisory published to launchers.
 type Advisory struct {
 	// Id Stable advisory identifier.
@@ -190,6 +208,100 @@ type DisableComponent struct {
 	ModId *string `json:"mod_id,omitempty"`
 }
 
+// EvaluateAdvisory Advisory metadata included with an evaluation match.
+type EvaluateAdvisory struct {
+	// Remediation Advisory remediation text.
+	Remediation string `json:"remediation"`
+
+	// Severity Severity of an advisory.
+	Severity AdvisorySeverity `json:"severity"`
+
+	// Title Advisory title.
+	Title string `json:"title"`
+}
+
+// EvaluateInventory Instance inventory evaluated against active security rules.
+type EvaluateInventory struct {
+	// Loader Mod loader installed in the evaluated inventory.
+	Loader *EvaluateLoader `json:"loader,omitempty"`
+
+	// Minecraft Minecraft version of the evaluated inventory.
+	Minecraft EvaluateMinecraft `json:"minecraft"`
+
+	// Mods Installed mods.
+	Mods *[]EvaluateMod `json:"mods,omitempty"`
+}
+
+// EvaluateLoader Mod loader installed in the evaluated inventory.
+type EvaluateLoader struct {
+	// Type Loader type, for example `fabric`, `forge` or `neoforge`.
+	//
+	// Examples: fabric
+	Type string `json:"type"`
+
+	// Version Loader version string.
+	//
+	// Examples: 0.15.11
+	Version string `json:"version"`
+}
+
+// EvaluateMatch One rule matched during evaluation.
+type EvaluateMatch struct {
+	// Action Action the launcher should take when the rule matches.
+	Action SecurityRuleAction `json:"action"`
+
+	// Advisory Advisory metadata included with an evaluation match.
+	Advisory EvaluateAdvisory `json:"advisory"`
+
+	// AdvisoryId Identifier of the advisory the rule belongs to.
+	AdvisoryId string `json:"advisory_id"`
+
+	// Remediation Remediation guidance attached to a security rule.
+	Remediation RuleRemediation `json:"remediation"`
+
+	// RuleId Identifier of the matched rule.
+	RuleId string `json:"rule_id"`
+}
+
+// EvaluateMinecraft Minecraft version of the evaluated inventory.
+type EvaluateMinecraft struct {
+	// Version Minecraft version string.
+	//
+	// Examples: 1.20.1
+	Version string `json:"version"`
+}
+
+// EvaluateMod Installed mod entry in the evaluated inventory.
+type EvaluateMod struct {
+	// Id Mod identifier.
+	//
+	// Examples: example-mod
+	Id string `json:"id"`
+
+	// Version Installed mod version string.
+	//
+	// Examples: 2.4.1
+	Version string `json:"version"`
+}
+
+// EvaluateRequest Inventory and optional rule filter supplied to rule evaluation.
+type EvaluateRequest struct {
+	// Inventory Instance inventory evaluated against active security rules.
+	Inventory EvaluateInventory `json:"inventory"`
+
+	// RuleIds Optional list of rule identifiers to evaluate; omitted or null evaluates every active rule of non-revoked advisories. Every listed identifier must exist.
+	RuleIds *[]string `json:"rule_ids,omitempty"`
+}
+
+// EvaluateResponse Result of evaluating security rules against an inventory.
+type EvaluateResponse struct {
+	// Action Highest-priority matched action; null when no rule matches.
+	Action *SecurityRuleAction `json:"action"`
+
+	// Matches Matching rules ordered by rule identifier.
+	Matches []EvaluateMatch `json:"matches"`
+}
+
 // FixedVersion A component version that resolves the issue.
 type FixedVersion struct {
 	// Component Component a rule predicate or fix applies to.
@@ -199,6 +311,33 @@ type FixedVersion struct {
 	//
 	// Examples: 2.4.1
 	Version string `json:"version"`
+}
+
+// RevokedSecurityRule Additive representation of a revoked rule including status and revision.
+type RevokedSecurityRule struct {
+	// Action Action the launcher should take when the rule matches.
+	Action SecurityRuleAction `json:"action"`
+
+	// AdvisoryId Identifier of the advisory this rule belongs to.
+	AdvisoryId string `json:"advisory_id"`
+
+	// Id Stable rule identifier.
+	Id string `json:"id"`
+
+	// Match Recursive rule expression. Exactly one of the four variants is present in each object: `all`, `any`, `not` or `predicate`.
+	Match RuleExpr `json:"match"`
+
+	// Remediation Remediation guidance attached to a security rule.
+	Remediation RuleRemediation `json:"remediation"`
+
+	// Revision Monotonic rule revision after revocation.
+	Revision int `json:"revision"`
+
+	// RevokedAt Time the rule was revoked.
+	RevokedAt time.Time `json:"revoked_at"`
+
+	// Status Lifecycle status of a security rule.
+	Status SecurityRuleStatus `json:"status"`
 }
 
 // RuleComponent Component a rule predicate or fix applies to.
@@ -301,6 +440,9 @@ type SecurityRulePage struct {
 	NextCursor *string `json:"next_cursor"`
 }
 
+// SecurityRuleStatus Lifecycle status of a security rule.
+type SecurityRuleStatus string
+
 // SecurityRuleWrite Editable rule document used for creation and replacement updates.
 type SecurityRuleWrite struct {
 	// Action Action the launcher should take when the rule matches.
@@ -382,6 +524,15 @@ type AdminUpdateSecurityRuleParams struct {
 	IfMatch SecurityIfMatchParam `json:"If-Match"`
 }
 
+// AdminRevokeSecurityRuleParams defines parameters for AdminRevokeSecurityRule.
+type AdminRevokeSecurityRuleParams struct {
+	// IfMatch Current revision entity tag, for example `"3"`.
+	IfMatch SecurityIfMatchParam `json:"If-Match"`
+
+	// XAxlOperator Operator recorded in the audit trail; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
+}
+
 // GetSecurityFeedParams defines parameters for GetSecurityFeed.
 type GetSecurityFeedParams struct {
 	// Source Query-parameter fallback for `X-Axl-Source`.
@@ -405,6 +556,9 @@ type AdminCreateSecurityAdvisoryJSONRequestBody = AdvisoryWrite
 
 // AdminUpdateSecurityAdvisoryJSONRequestBody defines body for AdminUpdateSecurityAdvisory for application/json ContentType.
 type AdminUpdateSecurityAdvisoryJSONRequestBody = AdvisoryWrite
+
+// AdminEvaluateSecurityJSONRequestBody defines body for AdminEvaluateSecurity for application/json ContentType.
+type AdminEvaluateSecurityJSONRequestBody = EvaluateRequest
 
 // AdminCreateSecurityRuleJSONRequestBody defines body for AdminCreateSecurityRule for application/json ContentType.
 type AdminCreateSecurityRuleJSONRequestBody = SecurityRuleWrite

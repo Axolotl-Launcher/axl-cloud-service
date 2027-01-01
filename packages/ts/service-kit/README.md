@@ -12,7 +12,7 @@ verification, environment helpers, a token bucket rate limiter and graceful
 shutdown.
 
 The kit targets **Bun 1.5 + Elysia 1.4 + TypeScript 6** and has no runtime
-dependencies beyond Elysia and `@elysiajs/openapi`.
+dependencies beyond Elysia, `@elysiajs/openapi` and `jose`.
 
 ## Quick start
 
@@ -253,9 +253,9 @@ return sendConditional(request, body, {
 
 - Use `POST`/`PUT`/`PATCH`/`DELETE` for mutations and never enable public CORS
   for them.
-- Guard them with bearer auth (below). Missing configuration fails closed with
-  `503` `auth_unconfigured`; missing/invalid credentials return `401`
-  `unauthorized` with `WWW-Authenticate: Bearer`.
+- Guard them with bearer auth or OIDC authorization (below). Missing
+  configuration fails closed with `503` `auth_unconfigured`; missing/invalid
+  credentials return `401` `unauthorized` with `WWW-Authenticate: Bearer`.
 - Set `Cache-Control: no-store` on authenticated or sensitive responses.
 - Use the rate limiter and `rateLimitResponse(retryAfterSeconds)` for
   `429` responses with `Retry-After`.
@@ -281,6 +281,45 @@ app.get("/v1/admin/items", ({ requestId }) => ({ items: [], requestId }), {
     if (error !== undefined) throw error;
   },
 });
+```
+
+### OIDC authorization
+
+`createOidcVerifier({ issuer, audience, jwksUrl?, roleClaim?, roleMap?,
+defaultRoles?, clockToleranceSeconds?, fetch?, timeoutMs? })` verifies OIDC
+bearer tokens with `jose` against an explicit JWKS URL or discovered
+`${issuer}/.well-known/openid-configuration` → `jwks_uri` (cached lazily; no
+network at construction). Accepted algorithms are `RS256`, `RS384`, `RS512`,
+`ES256`, `ES384` and `EdDSA`; `none` and HMAC tokens are rejected. Issuer,
+audience, `exp` and `nbf` are validated with a 30s default clock tolerance; a
+`sub` or `email` claim is required. Roles come from `roleClaim` (default
+`roles`; string array or space/comma-separated string), are mapped through
+`roleMap` (unmapped pass through), and are merged with `defaultRoles`. The
+verifier returns `{ subject, email?, name?, roles }` or throws a typed
+`OidcVerificationError` that never includes the raw token.
+
+`authorizeAdmin(request, { adminToken?, oidc?, operatorHeader? },
+requiredRoles)` returns `{ ok: true, actor, method, roles }` or
+`{ ok: false, error }`:
+
+- No `adminToken` and no `oidc` verifier -> `503 auth_unconfigured`.
+- Matching static `adminToken` (constant-time) -> full access (`["admin"]`),
+  actor from `X-Axl-Operator` (trimmed to 128 chars) or `admin`.
+- Otherwise the `oidc` verifier runs: invalid/missing token -> `401
+  unauthorized`; missing any required role (unless the token has `admin`) ->
+  `403 forbidden`; success uses `email` (then `subject`, then `name`) as actor.
+
+```ts
+const oidc = createOidcVerifier({
+  issuer: process.env.OIDC_ISSUER!,
+  audience: process.env.OIDC_AUDIENCE!,
+  jwksUrl: process.env.OIDC_JWKS_URL,
+  defaultRoles: ["announcement"],
+});
+const auth = await authorizeAdmin(request, { adminToken: process.env.ADMIN_TOKEN, oidc }, [
+  "announcement",
+]);
+if (!auth.ok) throw auth.error;
 ```
 
 ### GitHub webhook verification
@@ -399,7 +438,9 @@ new label sets; unknown routes and pre-routing failures are labelled
   `resolvePublicCorsAllowHeaders`, `withPublicCors`, `strongEtag`,
   `isNotModified`, `cacheControl`, `sendConditional`.
 - Auth/webhooks: `requireBearer`, `assertBearer`, `bearerGuard`,
-  `timingSafeEqualStrings`, `verifyGitHubSignature`, `verifyWebhookRequest`.
+  `timingSafeEqualStrings`, `createOidcVerifier`, `authorizeAdmin`,
+  `OidcVerificationError`, `OIDC_ALLOWED_ALGORITHMS`, `verifyGitHubSignature`,
+  `verifyWebhookRequest`.
 - Operations: `createLogger`, `LOG_LEVELS`, `createMetricsRegistry`,
   `METRICS_CONTENT_TYPE`, `createRateLimiter`, `rateLimitResponse`,
   `installShutdown`, `requireEnv`, `loadEnvConfig`, `optionalEnv`, `intEnv`,

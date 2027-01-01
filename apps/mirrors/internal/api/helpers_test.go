@@ -151,6 +151,11 @@ func newTestServer(t *testing.T) *testServer {
 
 func newTestServerWith(t *testing.T, mutate func(o *Options, cat *fakeCatalog)) *testServer {
 	t.Helper()
+	return newTestServerWithConfig(t, mutate, nil)
+}
+
+func newTestServerWithConfig(t *testing.T, mutate func(o *Options, cat *fakeCatalog), mutateCfg func(*servicekit.Config)) *testServer {
+	t.Helper()
 	clock := newTestClock(apiFixedNow)
 	fc := newFakeCatalog()
 	st := store.NewMemoryStore()
@@ -171,12 +176,16 @@ func newTestServerWith(t *testing.T, mutate func(o *Options, cat *fakeCatalog)) 
 	cfg := servicekit.DefaultConfig("axl-mirrors")
 	cfg.HTTPAddr = ":0"
 	cfg.InternalAddr = ""
-	cfg.AdminToken = testAdminToken
+	cfg.AdminToken = opts.AdminToken
 	cfg.TrustedProxyCIDRs = "127.0.0.0/8,::1/128"
+	if mutateCfg != nil {
+		mutateCfg(&cfg)
+	}
 	sk, err := servicekit.New(cfg, servicekit.WithLogWriter(io.Discard))
 	if err != nil {
 		t.Fatalf("servicekit.New: %v", err)
 	}
+	opts.Auth = sk
 	h := Register(sk.Echo, st, opts)
 	return &testServer{t: t, clock: clock, store: st, catalog: fc, sk: sk, handler: h, opts: opts}
 }

@@ -15,6 +15,22 @@ export {
 } from "./auth.ts";
 
 export {
+  authorizeAdmin,
+  createOidcVerifier,
+  OIDC_ALLOWED_ALGORITHMS,
+  OidcVerificationError,
+  type AdminAuthorizationFailure,
+  type AdminAuthorizationResult,
+  type AdminAuthorizationSuccess,
+  type AuthorizeAdminOptions,
+  type OidcErrorCode,
+  type OidcFetch,
+  type OidcIdentity,
+  type OidcVerifier,
+  type OidcVerifierOptions,
+} from "./oidc.ts";
+
+export {
   boolEnv,
   intEnv,
   loadEnvConfig,

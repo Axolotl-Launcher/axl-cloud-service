@@ -6,8 +6,9 @@
 // shutdown, request IDs, structured JSON access logs, a unified error
 // envelope, health/readiness endpoints, Prometheus metrics on an internal
 // listener, trusted-proxy client IP resolution, optional Cloudflare origin
-// gating, security headers, CORS, authentication middleware and GitHub webhook
-// signature verification.
+// gating, security headers, CORS, authentication middleware (static tokens and
+// optional OIDC role-based authorization) and GitHub webhook signature
+// verification.
 package servicekit
 
 import (
@@ -321,6 +322,7 @@ type Server struct {
 
 	now             func() time.Time
 	shutdownTimeout time.Duration
+	oidc            *oidcVerifier
 
 	startMu          sync.Mutex
 	started          bool
@@ -379,6 +381,9 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 		routeClassResolver: options.routeClassResolver,
 		now:                options.now,
 		shutdownTimeout:    options.shutdownTimeout,
+	}
+	if cfg.OIDCEnabled() {
+		s.oidc = newOIDCVerifier(cfg, s.now, s.logger)
 	}
 
 	if options.metrics {

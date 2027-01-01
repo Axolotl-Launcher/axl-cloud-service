@@ -28,27 +28,28 @@ internal/api/           public resolution, mirror agent protocol, admin API
 
 All configuration comes from environment variables. Secrets are never logged.
 
-| Variable                      | Default                 | Notes                                                                                                     |
-| ----------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------- |
-| `SERVICE_NAME`                | `axl-mirrors`           | Service name in logs, health and metrics.                                                                 |
-| `SERVICE_VERSION`             | _(empty)_               | Build version; also used in the catalog client `User-Agent`.                                              |
-| `LOG_LEVEL`                   | `info`                  | `debug`, `info`, `warn` or `error`.                                                                       |
-| `MIRRORS_HTTP_ADDR`           | `:8084`                 | Public listener address. Takes precedence over `HTTP_ADDR`.                                               |
-| `HTTP_ADDR`                   | `:8084`                 | Fallback public listener address.                                                                         |
-| `INTERNAL_ADDR`               | `:9094`                 | Internal `/metrics` listener. Explicitly setting it to empty disables the listener.                       |
-| `DATABASE_URL`                | _(empty)_               | PostgreSQL DSN. Empty uses the in-memory store and logs a warning (data is not persisted).                |
-| `ADMIN_TOKEN`                 | _(empty)_               | Admin API bearer token checked by `servicekit.AdminAuth`. Unset makes the admin API return 503.           |
-| `UPDATES_INTERNAL_URL`        | `http://127.0.0.1:8082` | Base URL of the updates service internal API. Must be an absolute http(s) URL without query or fragment.  |
-| `INTERNAL_SERVICE_TOKEN`      | _(empty)_               | Sent as `Authorization: Bearer <token>` to the updates internal artifact API.                             |
-| `MIRROR_HEARTBEAT_TTL`        | `10m`                   | A mirror is healthy while its last heartbeat/manifest contact is within this TTL. Must be positive.       |
-| `UPDATES_CACHE_TTL`           | `30s`                   | TTL of the cached `/internal/artifacts` snapshot. Must be positive.                                       |
-| `MIRRORS_DEFAULT_REGION`      | _(empty)_               | Optional two-letter ISO country code used when neither a CIDR rule nor `CF-IPCountry` yields a region.    |
-| `MIRRORS_CLIENT_GEO_RULES`    | _(empty)_               | Optional JSON array of `{cidr, region?, asn?, isp?}` geo rules. Validated at startup; invalid CIDR fails. |
-| `MIRROR_MANIFEST_SIGNING_KEY` | _(empty)_               | Base64 (standard or URL-safe) Ed25519 32-byte seed or 64-byte private key used to sign agent manifests.   |
-| `MIRROR_MANIFEST_KEY_ID`      | `mirrors-v1`            | Key identifier embedded in signed manifests. Defaults to `ephemeral-dev` when the key is generated.       |
-| `TRUSTED_PROXY_CIDRS`         | `127.0.0.0/8,::1/128`   | servicekit client IP resolution and trust boundary for the `CF-IPCountry` hint.                           |
-| `REQUEST_TIMEOUT`             | `15s`                   | servicekit request timeout.                                                                               |
-| `MAX_BODY_BYTES`              | `1048576`               | servicekit request body limit.                                                                            |
+| Variable                      | Default                 | Notes                                                                                                                                                                                                                                           |
+| ----------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_NAME`                | `axl-mirrors`           | Service name in logs, health and metrics.                                                                                                                                                                                                       |
+| `SERVICE_VERSION`             | _(empty)_               | Build version; also used in the catalog client `User-Agent`.                                                                                                                                                                                    |
+| `LOG_LEVEL`                   | `info`                  | `debug`, `info`, `warn` or `error`.                                                                                                                                                                                                             |
+| `MIRRORS_HTTP_ADDR`           | `:8084`                 | Public listener address. Takes precedence over `HTTP_ADDR`.                                                                                                                                                                                     |
+| `HTTP_ADDR`                   | `:8084`                 | Fallback public listener address.                                                                                                                                                                                                               |
+| `INTERNAL_ADDR`               | `:9094`                 | Internal `/metrics` listener. Explicitly setting it to empty disables the listener.                                                                                                                                                             |
+| `DATABASE_URL`                | _(empty)_               | PostgreSQL DSN. Empty uses the in-memory store and logs a warning (data is not persisted).                                                                                                                                                      |
+| `ADMIN_TOKEN`                 | _(empty)_               | Static break-glass admin bearer token. Unset and OIDC disabled makes the admin API return 503 `admin_auth_unconfigured`.                                                                                                                        |
+| `OIDC_*`                      | _(empty)_               | Optional OIDC access-token authorization (`OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL`, `OIDC_ROLE_CLAIM`, `OIDC_ROLE_MAP`, `OIDC_DEFAULT_ROLES`); admin routes require role `mirrors` (or `admin`). See `packages/go/servicekit/README.md`. |
+| `UPDATES_INTERNAL_URL`        | `http://127.0.0.1:8082` | Base URL of the updates service internal API. Must be an absolute http(s) URL without query or fragment.                                                                                                                                        |
+| `INTERNAL_SERVICE_TOKEN`      | _(empty)_               | Sent as `Authorization: Bearer <token>` to the updates internal artifact API.                                                                                                                                                                   |
+| `MIRROR_HEARTBEAT_TTL`        | `10m`                   | A mirror is healthy while its last heartbeat/manifest contact is within this TTL. Must be positive.                                                                                                                                             |
+| `UPDATES_CACHE_TTL`           | `30s`                   | TTL of the cached `/internal/artifacts` snapshot. Must be positive.                                                                                                                                                                             |
+| `MIRRORS_DEFAULT_REGION`      | _(empty)_               | Optional two-letter ISO country code used when neither a CIDR rule nor `CF-IPCountry` yields a region.                                                                                                                                          |
+| `MIRRORS_CLIENT_GEO_RULES`    | _(empty)_               | Optional JSON array of `{cidr, region?, asn?, isp?}` geo rules. Validated at startup; invalid CIDR fails.                                                                                                                                       |
+| `MIRROR_MANIFEST_SIGNING_KEY` | _(empty)_               | Base64 (standard or URL-safe) Ed25519 32-byte seed or 64-byte private key used to sign agent manifests.                                                                                                                                         |
+| `MIRROR_MANIFEST_KEY_ID`      | `mirrors-v1`            | Key identifier embedded in signed manifests. Defaults to `ephemeral-dev` when the key is generated.                                                                                                                                             |
+| `TRUSTED_PROXY_CIDRS`         | `127.0.0.0/8,::1/128`   | servicekit client IP resolution and trust boundary for the `CF-IPCountry` hint.                                                                                                                                                                 |
+| `REQUEST_TIMEOUT`             | `15s`                   | servicekit request timeout.                                                                                                                                                                                                                     |
+| `MAX_BODY_BYTES`              | `1048576`               | servicekit request body limit.                                                                                                                                                                                                                  |
 
 When `MIRROR_MANIFEST_SIGNING_KEY` is unset the service generates an ephemeral
 Ed25519 key at startup and logs a warning. Agents cannot verify persistent
@@ -224,9 +225,22 @@ making the call idempotent.
 
 ### Admin API
 
-Bearer `ADMIN_TOKEN` via `servicekit.AdminAuth` (503
-`admin_auth_unconfigured` when unset, 401 otherwise). `X-Axl-Operator` supplies
-the audit actor (default `admin`). Audit rows never contain token material.
+Admin routes require role `mirrors` via `servicekit.RequireRoles("mirrors")`:
+a valid OIDC access token with role `mirrors` (or `admin`) is accepted, and the
+static `ADMIN_TOKEN` remains a constant-time break-glass full-admin fallback.
+When neither is configured → 503 `admin_auth_unconfigured`; missing/invalid
+credentials → 401 `unauthorized`; valid tokens lacking the role → 403
+`forbidden`. The audit actor prefers `servicekit.Operator(c)` (OIDC `email`,
+fallback `sub`) when present, otherwise `X-Axl-Operator` (default `admin`).
+Audit rows never contain token material. Mirror-agent routes keep
+`X-Mirror-Token` authentication and `/v1/downloads/*` stays public.
+
+For Cloudflare Access set `OIDC_ISSUER=https://<team>.cloudflareaccess.com`,
+`OIDC_AUDIENCE=<Access app AUD tag>`,
+`OIDC_JWKS_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, and
+map Access groups with `OIDC_ROLE_MAP`
+(e.g. `{"Mirror Ops":["mirrors"]}`) or set `OIDC_DEFAULT_ROLES=mirrors` when
+the Access application itself restricts membership.
 
 | Method & path                                          | Purpose                                                                               |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------- |
@@ -274,7 +288,8 @@ Mirror agent (`X-Mirror-Token`):
 - `POST /v1/mirror-agent/purge-ack`
 - `POST /v1/mirror-agent/artifacts` (additive extension)
 
-Admin (`Authorization: Bearer <ADMIN_TOKEN>`): see the admin table above.
+Admin (OIDC `mirrors`/`admin` role or static `ADMIN_TOKEN` fallback): see the
+admin table above.
 
 Every error uses the shared envelope `{"error":{"code","message","request_id"}}`
 and every response carries `X-Request-ID`.

@@ -51,12 +51,16 @@ const (
 
 // Options configures the HTTP handler.
 type Options struct {
-	AdminToken                string
-	Catalog                   catalog.Catalog
-	HeartbeatTTL              time.Duration
-	DefaultRegion             string
-	GeoRules                  *geo.RuleSet
-	TrustedProxies            []*net.IPNet
+	AdminToken     string
+	Catalog        catalog.Catalog
+	HeartbeatTTL   time.Duration
+	DefaultRegion  string
+	GeoRules       *geo.RuleSet
+	TrustedProxies []*net.IPNet
+	// Auth optionally supplies servicekit role-based admin authentication
+	// (OIDC or static ADMIN_TOKEN fallback). When nil, AdminToken uses
+	// servicekit.AdminAuth and OIDC is unavailable.
+	Auth                      *servicekit.Server
 	ManifestKey               ed25519.PrivateKey
 	ManifestKeyID             string
 	Now                       func() time.Time
@@ -137,6 +141,9 @@ func Register(e *echo.Echo, st store.Store, opts Options) *Handler {
 
 	// Admin API.
 	admin := servicekit.AdminAuth(opts.AdminToken)
+	if opts.Auth != nil {
+		admin = opts.Auth.RequireRoles("mirrors")
+	}
 	e.GET("/v1/admin/mirrors", h.adminListMirrors, admin)
 	e.POST("/v1/admin/mirrors", h.adminCreateMirror, admin)
 	e.GET("/v1/admin/mirrors/:id", h.adminGetMirror, admin)
@@ -247,7 +254,10 @@ func readBody(c *echo.Context) ([]byte, error) {
 }
 
 func actorFromRequest(c *echo.Context) string {
-	actor := strings.TrimSpace(c.Request().Header.Get(HeaderOperator))
+	actor := strings.TrimSpace(servicekit.Operator(c))
+	if actor == "" {
+		actor = strings.TrimSpace(c.Request().Header.Get(HeaderOperator))
+	}
 	if actor == "" {
 		return "admin"
 	}

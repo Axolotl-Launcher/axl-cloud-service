@@ -17,6 +17,8 @@ const (
 	ctxKeyRouteClass = "servicekit.route_class"
 	ctxKeyErrorCode  = "servicekit.error_code"
 	ctxKeyLogger     = "servicekit.logger"
+	ctxKeyOperator   = "servicekit.operator"
+	ctxKeyRoles      = "servicekit.roles"
 )
 
 // SetRouteClass attaches a route class (for example "update_check") to the
@@ -51,6 +53,34 @@ func ErrorCode(c *echo.Context) string {
 		return v
 	}
 	return ""
+}
+
+// Operator returns the authenticated OIDC operator identity attached by
+// RequireRoles or AuthorizeOIDC, or "" when the request was authenticated by
+// another mechanism (for example a static admin token) or is unauthenticated.
+func Operator(c *echo.Context) string {
+	if c == nil {
+		return ""
+	}
+	if v, ok := c.Get(ctxKeyOperator).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// Roles returns a copy of the resolved OIDC roles attached by RequireRoles or
+// AuthorizeOIDC, or nil when none were attached.
+func Roles(c *echo.Context) []string {
+	if c == nil {
+		return nil
+	}
+	roles, ok := c.Get(ctxKeyRoles).([]string)
+	if !ok || len(roles) == 0 {
+		return nil
+	}
+	out := make([]string, len(roles))
+	copy(out, roles)
+	return out
 }
 
 func loggerFromContext(c *echo.Context) *slog.Logger {

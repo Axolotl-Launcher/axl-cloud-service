@@ -169,6 +169,7 @@ func run() error {
 	})
 	opts.AssetsClient = assets
 	opts.Worker = worker
+	opts.Auth = server
 
 	api.Register(server.Echo, st, opts)
 

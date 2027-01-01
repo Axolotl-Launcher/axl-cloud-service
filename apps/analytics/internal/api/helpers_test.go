@@ -47,6 +47,11 @@ func defaultOptions() Options {
 
 func newTestEnv(t *testing.T, customize func(*Options)) *testEnv {
 	t.Helper()
+	return newTestEnvWithConfig(t, customize, nil)
+}
+
+func newTestEnvWithConfig(t *testing.T, customize func(*Options), customizeCfg func(*servicekit.Config)) *testEnv {
+	t.Helper()
 	now := time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
 	env := &testEnv{t: t, now: now}
 	env.store = store.NewMemoryStoreWithClock(func() time.Time { return env.now })
@@ -59,6 +64,10 @@ func newTestEnv(t *testing.T, customize func(*Options)) *testEnv {
 
 	cfg := servicekit.DefaultConfig("axl-analytics-test")
 	cfg.LogLevel = "error"
+	cfg.AdminToken = opts.AdminToken
+	if customizeCfg != nil {
+		customizeCfg(&cfg)
+	}
 	srv, err := servicekit.New(cfg,
 		servicekit.WithLogWriter(io.Discard),
 		servicekit.WithAccessLog(false),
@@ -70,6 +79,7 @@ func newTestEnv(t *testing.T, customize func(*Options)) *testEnv {
 	if err != nil {
 		t.Fatalf("servicekit.New: %v", err)
 	}
+	opts.Auth = srv
 	handler, err := Register(srv.Echo, env.store, opts)
 	if err != nil {
 		t.Fatalf("Register: %v", err)

@@ -11,6 +11,6 @@ use (
 	./apps/news
 	./apps/security
 	./apps/updates
-	./packages/go/servicekit
 	./packages/go/contracts
+	./packages/go/servicekit
 )

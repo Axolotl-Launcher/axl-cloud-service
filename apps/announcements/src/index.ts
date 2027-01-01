@@ -55,6 +55,7 @@ export async function main(env: EnvSource = process.env): Promise<void> {
     repo,
     resolver,
     adminToken: config.adminToken,
+    oidcConfig: config.oidc,
     logger,
     version: config.serviceVersion,
   });

@@ -121,7 +121,7 @@ type AnalyticsFailureItem struct {
 
 	// RouteClass Route class identifier.
 	//
-	// Examples: updates.check
+	// Examples: update_check
 	RouteClass string `json:"route_class"`
 }
 
@@ -141,6 +141,103 @@ type AnalyticsOverview struct {
 
 	// To Exclusive end of the reported window.
 	To time.Time `json:"to"`
+}
+
+// AnalyticsRawEvent Retained raw request event. Includes raw client IP and user-agent fields; access is restricted and audited.
+type AnalyticsRawEvent struct {
+	// Arch CPU architecture reported by the client.
+	Arch string `json:"arch"`
+
+	// Bytes Response bytes served.
+	Bytes int64 `json:"bytes"`
+
+	// Channel Release channel reported by the client.
+	Channel string `json:"channel"`
+
+	// ClientIp Raw client IP address captured for the event.
+	ClientIp string `json:"client_ip"`
+
+	// ErrorCode Stable error code when the request failed.
+	ErrorCode string `json:"error_code"`
+
+	// Id Raw event row identifier.
+	Id int64 `json:"id"`
+
+	// InconsistencyReasons Reasons the client context was flagged inconsistent.
+	InconsistencyReasons []string `json:"inconsistency_reasons"`
+
+	// Inconsistent Whether the reported client context was internally inconsistent.
+	Inconsistent bool `json:"inconsistent"`
+
+	// IngestedAt Time the event was ingested.
+	IngestedAt time.Time `json:"ingested_at"`
+
+	// InstallIdHash Hash of the anonymous install identifier; the raw identifier is never stored.
+	InstallIdHash string `json:"install_id_hash"`
+
+	// IpHashDaily Daily rotating HMAC hash of the client IP.
+	IpHashDaily string `json:"ip_hash_daily"`
+
+	// LatencyMs Observed latency in milliseconds; null when unavailable.
+	LatencyMs *float32 `json:"latency_ms"`
+
+	// LauncherVersion Launcher version reported by the client.
+	LauncherVersion string `json:"launcher_version"`
+
+	// OccurredAt Time the request occurred in UTC.
+	OccurredAt time.Time `json:"occurred_at"`
+
+	// Outcome Request outcome, for example `ok` or `error`.
+	//
+	// Examples: ok
+	Outcome string `json:"outcome"`
+
+	// PackageKind Package kind reported by the client.
+	PackageKind string `json:"package_kind"`
+
+	// Platform Operating system reported by the client.
+	Platform string `json:"platform"`
+
+	// Priority Whether the request was a priority update check.
+	Priority bool `json:"priority"`
+
+	// RequestId Request correlation identifier.
+	RequestId string `json:"request_id"`
+
+	// RouteClass Route class identifier, for example `update_check`.
+	//
+	// Examples: update_check
+	RouteClass string `json:"route_class"`
+
+	// Service Service that served the request.
+	Service string `json:"service"`
+
+	// Source Client source classification.
+	Source string `json:"source"`
+
+	// Status HTTP status code; null when the event was not an HTTP response.
+	Status *int `json:"status"`
+
+	// Upstream Upstream service or handler that produced the response.
+	Upstream string `json:"upstream"`
+
+	// UserAgent Raw user-agent header captured for the event.
+	UserAgent string `json:"user_agent"`
+
+	// UserAgentClass Derived user-agent classification.
+	UserAgentClass string `json:"user_agent_class"`
+}
+
+// AnalyticsRawRequests Cursor-paginated page of raw request events with an audit notice.
+type AnalyticsRawRequests struct {
+	// Items Raw request events ordered newest first.
+	Items []AnalyticsRawEvent `json:"items"`
+
+	// NextCursor Opaque cursor for the next page; null when there are no more results.
+	NextCursor *string `json:"next_cursor"`
+
+	// Notes Notice stating that raw access is audited and limited to the retention window.
+	Notes string `json:"notes"`
 }
 
 // AnalyticsRouteClassSummary Aggregated traffic metrics for one route class.
@@ -163,9 +260,9 @@ type AnalyticsRouteClassSummary struct {
 	// Requests Total requests in the window.
 	Requests int64 `json:"requests"`
 
-	// RouteClass Route class identifier, for example `updates.check`.
+	// RouteClass Route class identifier, for example `update_check`.
 	//
-	// Examples: updates.check
+	// Examples: update_check
 	RouteClass string `json:"route_class"`
 }
 
@@ -189,11 +286,11 @@ type ErrorEnvelope struct {
 
 // GetAnalyticsActiveParams defines parameters for GetAnalyticsActive.
 type GetAnalyticsActiveParams struct {
-	// From Inclusive start of the reporting window.
-	From time.Time `form:"from" json:"from"`
+	// From Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day.
+	From *string `form:"from,omitempty" json:"from,omitempty"`
 
-	// To Exclusive end of the reporting window.
-	To time.Time `form:"to" json:"to"`
+	// To Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
 }
 
 // GetAnalyticsBreakdownParams defines parameters for GetAnalyticsBreakdown.
@@ -201,36 +298,57 @@ type GetAnalyticsBreakdownParams struct {
 	// Dimension Dimension used to group requests.
 	Dimension AnalyticsDimension `form:"dimension" json:"dimension"`
 
-	// From Inclusive start of the reporting window.
-	From time.Time `form:"from" json:"from"`
+	// From Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day.
+	From *string `form:"from,omitempty" json:"from,omitempty"`
 
-	// To Exclusive end of the reporting window.
-	To time.Time `form:"to" json:"to"`
+	// To Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
 
-	// RouteClass Optional route class filter, for example `downloads.resolve`.
+	// RouteClass Optional route class filter, for example `download_resolve`.
 	RouteClass *string `form:"route_class,omitempty" json:"route_class,omitempty"`
 }
 
 // GetAnalyticsFailuresParams defines parameters for GetAnalyticsFailures.
 type GetAnalyticsFailuresParams struct {
-	// From Inclusive start of the reporting window.
-	From time.Time `form:"from" json:"from"`
+	// From Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day.
+	From *string `form:"from,omitempty" json:"from,omitempty"`
 
-	// To Exclusive end of the reporting window.
-	To time.Time `form:"to" json:"to"`
+	// To Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
 
-	// RouteClass Optional route class filter, for example `updates.check`.
+	// RouteClass Optional route class filter, for example `update_check`.
 	RouteClass *string `form:"route_class,omitempty" json:"route_class,omitempty"`
 }
 
 // GetAnalyticsOverviewParams defines parameters for GetAnalyticsOverview.
 type GetAnalyticsOverviewParams struct {
-	// From Inclusive start of the reporting window.
-	From time.Time `form:"from" json:"from"`
+	// From Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day.
+	From *string `form:"from,omitempty" json:"from,omitempty"`
 
-	// To Exclusive end of the reporting window.
-	To time.Time `form:"to" json:"to"`
+	// To Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
 
-	// RouteClass Optional route class filter, for example `updates.check`.
+	// RouteClass Optional route class filter, for example `update_check`.
 	RouteClass *string `form:"route_class,omitempty" json:"route_class,omitempty"`
+}
+
+// GetAnalyticsRawRequestsParams defines parameters for GetAnalyticsRawRequests.
+type GetAnalyticsRawRequestsParams struct {
+	// From Inclusive start day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to six days before the current UTC day.
+	From *string `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Inclusive end day of the reporting window. Accepts an RFC3339 timestamp or a `YYYY-MM-DD` date; defaults to the current UTC day.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
+
+	// RouteClass Optional route class filter, for example `update_check`.
+	RouteClass *string `form:"route_class,omitempty" json:"route_class,omitempty"`
+
+	// Limit Maximum number of raw events to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque cursor returned as `next_cursor` by a previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XAxlOperator Operator recorded in the raw access audit log; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
 }

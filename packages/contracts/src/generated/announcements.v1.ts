@@ -51,13 +51,13 @@ export interface paths {
         };
         /**
          * List announcements for administration
-         * @description Lists announcements in every status with cursor pagination. Requires an admin bearer token with an announcements authoring or read role.
+         * @description Lists announcements in every status with cursor pagination. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `announcement` role (the `admin` role grants all roles).
          */
         get: operations["adminListAnnouncements"];
         put?: never;
         /**
          * Create a draft announcement
-         * @description Creates a new announcement in `draft` status with revision 1. The server allocates the announcement identifier. Requires an admin bearer token with an announcements authoring role.
+         * @description Creates a new announcement in `draft` status with revision 1. The server allocates the announcement identifier. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `announcement` role (the `admin` role grants all roles).
          */
         post: operations["adminCreateAnnouncement"];
         delete?: never;
@@ -78,21 +78,21 @@ export interface paths {
         };
         /**
          * Get an announcement for administration
-         * @description Returns the full announcement document including the current revision.
+         * @description Returns the full announcement document including the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `announcement` role.
          */
         get: operations["adminGetAnnouncement"];
         put?: never;
         post?: never;
         /**
          * Delete an announcement
-         * @description Permanently deletes an announcement. Requires `If-Match` to match the current revision.
+         * @description Permanently deletes an announcement. Requires `If-Match` to match the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `announcement` role.
          */
         delete: operations["adminDeleteAnnouncement"];
         options?: never;
         head?: never;
         /**
          * Replace the editable fields of an announcement
-         * @description Replaces the complete editable announcement document and increments the revision. `notify_on_edit` defaults to false and, when true on an already published announcement, increments `notify_revision` so clients notify the user again. Requires the `If-Match` header to match the current revision.
+         * @description Replaces the complete editable announcement document and increments the revision. `notify_on_edit` defaults to false and, when true on an already published announcement, increments `notify_revision` so clients notify the user again. Requires the `If-Match` header to match the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `announcement` role.
          */
         patch: operations["adminUpdateAnnouncement"];
         trace?: never;
@@ -111,7 +111,7 @@ export interface paths {
         put?: never;
         /**
          * Publish an announcement
-         * @description Transitions a draft announcement to `scheduled` when `starts_at` lies in the future, otherwise to `active`. Publishing an already active announcement is a conflict. Requires `If-Match` to match the current revision.
+         * @description Transitions a draft announcement to `scheduled` when `starts_at` lies in the future, otherwise to `active`. Publishing an already active announcement is a conflict. Requires `If-Match` to match the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `announcement` role.
          */
         post: operations["adminPublishAnnouncement"];
         delete?: never;
@@ -134,7 +134,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw an announcement
-         * @description Withdraws a scheduled or active announcement so that it is no longer delivered to clients. Requires `If-Match` to match the current revision.
+         * @description Withdraws a scheduled or active announcement so that it is no longer delivered to clients. Requires `If-Match` to match the current revision. Requires an admin bearer token: either the static admin token or an OIDC access token carrying the `announcement` role.
          */
         post: operations["adminWithdrawAnnouncement"];
         delete?: never;
@@ -399,6 +399,11 @@ export interface components {
              * @default false
              */
             notify_on_edit: boolean;
+            /**
+             * @description Optional BCP 47 language tag selecting the default translation. On create it defaults to `zh-CN`; on update it defaults to the stored value. Must match one of the supplied translations.
+             * @example zh-CN
+             */
+            default_lang?: string;
         };
     };
     responses: never;

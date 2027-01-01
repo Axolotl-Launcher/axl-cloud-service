@@ -76,11 +76,12 @@ func run() error {
 	if _, err := api.Register(server.Echo, st, signer, api.Options{
 		AdminToken: cfg.Service.AdminToken,
 		FeedMaxAge: cfg.FeedMaxAge,
+		Auth:       server,
 	}); err != nil {
 		return err
 	}
-	if cfg.Service.AdminToken == "" {
-		server.Logger().Warn("ADMIN_TOKEN is empty; admin routes will respond with 503 admin_auth_unconfigured")
+	if cfg.Service.AdminToken == "" && !cfg.Service.OIDCEnabled() {
+		server.Logger().Warn("ADMIN_TOKEN and OIDC are not configured; admin routes will respond with 503 admin_auth_unconfigured")
 	}
 	return server.Run(ctx)
 }

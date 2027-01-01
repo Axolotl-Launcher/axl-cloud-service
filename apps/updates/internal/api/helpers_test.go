@@ -39,12 +39,20 @@ type testServer struct {
 
 func newTestServerWithOptions(t *testing.T, opts Options, adminToken string) *testServer {
 	t.Helper()
+	return newTestServerWithConfig(t, opts, adminToken, nil)
+}
+
+func newTestServerWithConfig(t *testing.T, opts Options, adminToken string, customizeCfg func(*servicekit.Config)) *testServer {
+	t.Helper()
 	st := store.NewMemoryStore()
 	cfg := servicekit.DefaultConfig("axl-updates")
 	cfg.HTTPAddr = ":0"
 	cfg.InternalAddr = ""
 	cfg.AdminToken = adminToken
 	cfg.TrustedProxyCIDRs = "127.0.0.0/8,::1/128"
+	if customizeCfg != nil {
+		customizeCfg(&cfg)
+	}
 	sk, err := servicekit.New(cfg, servicekit.WithLogWriter(io.Discard))
 	if err != nil {
 		t.Fatalf("servicekit.New: %v", err)
@@ -52,6 +60,7 @@ func newTestServerWithOptions(t *testing.T, opts Options, adminToken string) *te
 	if opts.AdminToken == "" {
 		opts.AdminToken = adminToken
 	}
+	opts.Auth = sk
 	if opts.HelpURL == "" {
 		opts.HelpURL = "https://help.example/repair"
 	}

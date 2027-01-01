@@ -17,23 +17,24 @@ in schema `analytics`.
 
 The service reads `servicekit` variables plus its own:
 
-| Variable                                 | Default             | Notes                                                                                                                                                                                       |
-| ---------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVICE_NAME`                           | `axl-analytics`     | Service name in logs, health and metrics.                                                                                                                                                   |
-| `SERVICE_VERSION`                        | empty               | Deployed build version.                                                                                                                                                                     |
-| `LOG_LEVEL`                              | `info`              | `debug`, `info`, `warn` or `error`.                                                                                                                                                         |
-| `ANALYTICS_HTTP_ADDR` / `HTTP_ADDR`      | `:8087`             | Public listener. `ANALYTICS_HTTP_ADDR` wins when both are set.                                                                                                                              |
-| `INTERNAL_ADDR`                          | `:9097`             | Internal listener serving `/metrics`; empty disables it.                                                                                                                                    |
-| `DATABASE_URL`                           | empty               | PostgreSQL DSN. Empty uses the in-memory store (with a warning) and data is not persisted.                                                                                                  |
-| `INTERNAL_SERVICE_TOKEN`                 | empty               | Protects `POST /internal/events` (`X-Service-Token` or `Authorization: Bearer`). Empty → 503 `service_auth_unconfigured`.                                                                   |
-| `ADMIN_TOKEN`                            | empty               | Protects aggregate report APIs (`Authorization: Bearer`). Empty → 503 `admin_auth_unconfigured`.                                                                                            |
-| `ANALYTICS_RAW_TOKEN`                    | empty               | Dedicated token for `GET /v1/admin/analytics/requests`. Empty → 403 `raw_access_disabled`. Must not be the admin token (presenting the admin token is denied with 403 `raw_access_denied`). |
-| `ANALYTICS_IP_HASH_SECRET`               | empty               | Master secret for daily IP/install hashes. Empty → a random 32-byte secret is generated per process (with a warning); hashes will not be stable across restarts.                            |
-| `ANALYTICS_RAW_RETENTION_DAYS`           | `14`                | Raw event retention in days (`>= 1`).                                                                                                                                                       |
-| `ANALYTICS_RETENTION_INTERVAL`           | `1h`                | Retention worker tick interval (positive duration).                                                                                                                                         |
-| `ANALYTICS_MAX_EVENT_AGE_DAYS`           | `7`                 | Events older than this many 24h periods are rejected (`>= 1`).                                                                                                                              |
-| `TRUSTED_PROXY_CIDRS`, `REQUEST_TIMEOUT` | servicekit defaults | Standard servicekit settings.                                                                                                                                                               |
-| `MAX_BODY_BYTES`                         | `2097152` (2 MiB)   | Raised above the servicekit 1 MiB default so 500 maximum-length events fit in one batch.                                                                                                    |
+| Variable                                 | Default             | Notes                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_NAME`                           | `axl-analytics`     | Service name in logs, health and metrics.                                                                                                                                                                                                                                                                                                 |
+| `SERVICE_VERSION`                        | empty               | Deployed build version.                                                                                                                                                                                                                                                                                                                   |
+| `LOG_LEVEL`                              | `info`              | `debug`, `info`, `warn` or `error`.                                                                                                                                                                                                                                                                                                       |
+| `ANALYTICS_HTTP_ADDR` / `HTTP_ADDR`      | `:8087`             | Public listener. `ANALYTICS_HTTP_ADDR` wins when both are set.                                                                                                                                                                                                                                                                            |
+| `INTERNAL_ADDR`                          | `:9097`             | Internal listener serving `/metrics`; empty disables it.                                                                                                                                                                                                                                                                                  |
+| `DATABASE_URL`                           | empty               | PostgreSQL DSN. Empty uses the in-memory store (with a warning) and data is not persisted.                                                                                                                                                                                                                                                |
+| `INTERNAL_SERVICE_TOKEN`                 | empty               | Protects `POST /internal/events` (`X-Service-Token` or `Authorization: Bearer`). Empty → 503 `service_auth_unconfigured`.                                                                                                                                                                                                                 |
+| `ADMIN_TOKEN`                            | empty               | Static break-glass token protecting aggregate report APIs (`Authorization: Bearer`). Empty and OIDC disabled → 503 `admin_auth_unconfigured`.                                                                                                                                                                                             |
+| `OIDC_*`                                 | empty               | Optional OIDC access-token authorization (`OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL`, `OIDC_ROLE_CLAIM`, `OIDC_ROLE_MAP`, `OIDC_DEFAULT_ROLES`). Aggregate reports require role `analytics`; raw detail requires `analytics.raw` (or `admin`). Static `ADMIN_TOKEN` never grants raw access. See `packages/go/servicekit/README.md`. |
+| `ANALYTICS_RAW_TOKEN`                    | empty               | Dedicated static token for `GET /v1/admin/analytics/requests`. When both this and OIDC are unset → 403 `raw_access_disabled`. Must not be the admin token (presenting the admin token is denied with 403 `raw_access_denied`).                                                                                                            |
+| `ANALYTICS_IP_HASH_SECRET`               | empty               | Master secret for daily IP/install hashes. Empty → a random 32-byte secret is generated per process (with a warning); hashes will not be stable across restarts.                                                                                                                                                                          |
+| `ANALYTICS_RAW_RETENTION_DAYS`           | `14`                | Raw event retention in days (`>= 1`).                                                                                                                                                                                                                                                                                                     |
+| `ANALYTICS_RETENTION_INTERVAL`           | `1h`                | Retention worker tick interval (positive duration).                                                                                                                                                                                                                                                                                       |
+| `ANALYTICS_MAX_EVENT_AGE_DAYS`           | `7`                 | Events older than this many 24h periods are rejected (`>= 1`).                                                                                                                                                                                                                                                                            |
+| `TRUSTED_PROXY_CIDRS`, `REQUEST_TIMEOUT` | servicekit defaults | Standard servicekit settings.                                                                                                                                                                                                                                                                                                             |
+| `MAX_BODY_BYTES`                         | `2097152` (2 MiB)   | Raised above the servicekit 1 MiB default so 500 maximum-length events fit in one batch.                                                                                                                                                                                                                                                  |
 
 Invalid numeric/duration values, bad listen addresses, invalid log levels and
 invalid service names fail startup. Secret values are never logged.
@@ -194,10 +195,22 @@ All report routes return `Cache-Control: no-store`, the shared
 `{"error":{"code","message","request_id"}}`.
 
 Aggregate endpoints (`overview`, `breakdown`, `failures`, `active`) require
-`Authorization: Bearer <ADMIN_TOKEN>` via `servicekit.AdminAuth`: unset token →
-503 `admin_auth_unconfigured`, missing/invalid → 401 `unauthorized`.
-Malformed parameters return `400 invalid_query`. `X-Axl-Operator` (default
-`admin`, max 128 characters) names the actor recorded for raw access audits.
+role `analytics` via `servicekit.RequireRoles("analytics")`: a valid OIDC
+access token with role `analytics` (or `admin`) is accepted, and the static
+`ADMIN_TOKEN` remains a full-admin break-glass fallback. When neither
+`ADMIN_TOKEN` nor OIDC is configured → 503 `admin_auth_unconfigured`;
+missing/invalid credentials → 401 `unauthorized`; valid tokens lacking the role
+→ 403 `forbidden`. Malformed parameters return `400 invalid_query`.
+
+Audit operators prefer `servicekit.Operator(c)` (OIDC `email`, fallback `sub`)
+when present; otherwise `X-Axl-Operator` (default `admin`, max 128 characters)
+names the actor recorded for raw access audits. For Cloudflare Access set
+`OIDC_ISSUER=https://<team>.cloudflareaccess.com`,
+`OIDC_AUDIENCE=<Access app AUD tag>`,
+`OIDC_JWKS_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, and
+map groups with `OIDC_ROLE_MAP` (for example
+`{"Analytics Team":["analytics"],"Analytics Raw":["analytics.raw"]}`) or grant
+`OIDC_DEFAULT_ROLES` when the Access app restricts membership.
 
 ### Reporting window
 
@@ -267,14 +280,19 @@ counts estimate network egress points, not users.
 
 ### `GET /v1/admin/analytics/requests` (raw detail, additive)
 
-Not part of `analytics.v1.yaml`; protected by the dedicated raw token:
+Not part of `analytics.v1.yaml`; protected by the dedicated raw token or OIDC
+role `analytics.raw` (role `admin` also passes):
 
-- `ANALYTICS_RAW_TOKEN` unset → 403 `raw_access_disabled` (checked before
-  credentials).
+- `ANALYTICS_RAW_TOKEN` unset and OIDC disabled → 403 `raw_access_disabled`
+  (checked before credentials).
 - Missing/invalid bearer or non-raw token → 401 `unauthorized` with
   `WWW-Authenticate: Bearer realm="analytics raw"`.
-- Presenting `ADMIN_TOKEN` → 403 `raw_access_denied`. If both tokens are
-  configured identically the admin check wins, so raw access stays disabled.
+- Presenting the static `ADMIN_TOKEN` → 403 `raw_access_denied`. The static
+  admin token never grants raw access; if both static tokens are configured
+  identically the admin check wins, so raw access stays disabled.
+- A valid OIDC token with `analytics.raw` (or `admin`) is accepted even when
+  `ANALYTICS_RAW_TOKEN` is unset; a valid OIDC token without that role → 403
+  `forbidden`.
 
 Parameters: `from`, `to` (same UTC-day window rules), optional `route_class`,
 `limit` 1..200 (default 50), and opaque `cursor`. Invalid parameters → 400
@@ -291,7 +309,8 @@ Returns retained raw events ordered by `occurred_at DESC, id DESC`:
 the final page.
 
 Every successful query writes one `raw_access_log` row with the actor
-(`X-Axl-Operator` or `admin`), `X-Request-ID`, the raw query parameters
+(`servicekit.Operator(c)` from OIDC when present, otherwise `X-Axl-Operator`
+or `admin`), `X-Request-ID`, the raw query parameters
 (`from`, `to`, `route_class`, `limit`, `cursor` when present) and the store
 timestamp. Rejected (400/401/403) queries write no audit row. Rows deleted by
 raw retention are no longer visible.
@@ -354,10 +373,10 @@ Repository gate: `pnpm exec turbo run check --filter=@axl-cloud/analytics`.
   summary object rather than a list and its egress average uses days with
   update-check egress data as the denominator; raw detail is an additive
   endpoint outside the published spec.
-- Aggregate reports use the admin bearer token and role checks from the plan
-  (`analytics.read` / `analytics.raw`) are not yet wired to OIDC/Access JWT
-  verification and role mapping. Until then the separate raw token is the
-  raw-access boundary.
+- Aggregate reports require the OIDC role `analytics` (or `admin`) with the
+  static `ADMIN_TOKEN` break-glass fallback; raw detail requires OIDC role
+  `analytics.raw` (or `admin`) or the separate `ANALYTICS_RAW_TOKEN`. The
+  static admin token is intentionally not accepted for raw access.
 - Emitters in gateway/services (async batching via servicekit) and
   route-class rate limiting remain to be implemented in those services.
 - Latency percentiles scan raw events for the window; a very large retained

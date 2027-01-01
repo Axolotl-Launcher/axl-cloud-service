@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@elysiajs/openapi": "catalog:",
-    "elysia": "catalog:"
+    "elysia": "catalog:",
+    "jose": "catalog:"
   },
   "devDependencies": {
     "@types/bun": "catalog:",

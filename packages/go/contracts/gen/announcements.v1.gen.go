@@ -227,6 +227,11 @@ type AnnouncementType string
 
 // AnnouncementWrite Editable announcement document used for creation and full replacement updates.
 type AnnouncementWrite struct {
+	// DefaultLang Optional BCP 47 language tag selecting the default translation. On create it defaults to `zh-CN`; on update it defaults to the stored value. Must match one of the supplied translations.
+	//
+	// Examples: zh-CN
+	DefaultLang *string `json:"default_lang,omitempty"`
+
 	// EndsAt End of the visibility window; null means open-ended.
 	EndsAt *time.Time `json:"ends_at"`
 

@@ -73,6 +73,48 @@ func (e DownloadSource) Valid() bool {
 	}
 }
 
+// Defines values for MirrorArtifactState.
+const (
+	MirrorArtifactStateAvailable MirrorArtifactState = "available"
+	MirrorArtifactStateFailed    MirrorArtifactState = "failed"
+	MirrorArtifactStatePending   MirrorArtifactState = "pending"
+	MirrorArtifactStatePurged    MirrorArtifactState = "purged"
+)
+
+// Valid indicates whether the value is a known member of the MirrorArtifactState enum.
+func (e MirrorArtifactState) Valid() bool {
+	switch e {
+	case MirrorArtifactStateAvailable:
+		return true
+	case MirrorArtifactStateFailed:
+		return true
+	case MirrorArtifactStatePending:
+		return true
+	case MirrorArtifactStatePurged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MirrorKind.
+const (
+	MirrorKindManaged MirrorKind = "managed"
+	MirrorKindStatic  MirrorKind = "static"
+)
+
+// Valid indicates whether the value is a known member of the MirrorKind enum.
+func (e MirrorKind) Valid() bool {
+	switch e {
+	case MirrorKindManaged:
+		return true
+	case MirrorKindStatic:
+		return true
+	default:
+		return false
+	}
+}
+
 // DownloadArch Client CPU architecture hint.
 type DownloadArch string
 
@@ -131,6 +173,221 @@ type DownloadResolveResponse struct {
 // DownloadSource Kind of download source.
 type DownloadSource string
 
+// Mirror Registered download mirror without its agent token or token hash.
+type Mirror struct {
+	// AgentVersion Last reported agent version; null when unknown.
+	AgentVersion *string `json:"agent_version"`
+
+	// ArtifactCounts Aggregate artifact state counts for a mirror.
+	ArtifactCounts MirrorArtifactCounts `json:"artifact_counts"`
+
+	// Asns Configured autonomous system numbers.
+	Asns []int64 `json:"asns"`
+
+	// CapacityBytes Last reported storage capacity in bytes; null when unknown.
+	CapacityBytes *int64 `json:"capacity_bytes"`
+
+	// CreatedAt Time the mirror was registered.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Enabled Whether the mirror is eligible for selection.
+	Enabled bool `json:"enabled"`
+
+	// Healthy True while the mirror has contacted the service within the heartbeat TTL.
+	Healthy bool `json:"healthy"`
+
+	// Id Stable mirror identifier.
+	Id string `json:"id"`
+
+	// Isps Configured ISP names.
+	Isps []string `json:"isps"`
+
+	// Kind Kind of registered mirror.
+	Kind MirrorKind `json:"kind"`
+
+	// LastSeenAt Last manifest or heartbeat contact; null when never seen.
+	LastSeenAt *time.Time `json:"last_seen_at"`
+
+	// Name Display name of the mirror.
+	Name string `json:"name"`
+
+	// PublicBaseUrl Public http(s) base URL used to construct artifact download URLs.
+	PublicBaseUrl string `json:"public_base_url"`
+
+	// Regions Configured region selectors (ISO 3166-1 alpha-2 or `*`).
+	Regions []string `json:"regions"`
+
+	// Revision Monotonic mirror revision used for optimistic concurrency.
+	Revision int `json:"revision"`
+
+	// UpdatedAt Time the mirror was last updated.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// UsedBytes Last reported storage usage in bytes; null when unknown.
+	UsedBytes *int64 `json:"used_bytes"`
+
+	// Weight Preference weight; higher values are preferred.
+	Weight int `json:"weight"`
+}
+
+// MirrorAgentArtifactReport Per-artifact state report accepted from a mirror agent.
+type MirrorAgentArtifactReport struct {
+	// ArtifactId Stable artifact identifier.
+	ArtifactId string `json:"artifact_id"`
+
+	// Error Last synchronization error message when the report failed.
+	Error *string `json:"error,omitempty"`
+
+	// Filename File name of the artifact; known catalog ids use the catalog value.
+	Filename *string `json:"filename,omitempty"`
+
+	// Sha256 Lowercase hexadecimal SHA-256 digest when reported.
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// SizeBytes Size of the artifact in bytes; omitted or null when unknown.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+
+	// State Reported availability state of an artifact on a mirror.
+	State MirrorArtifactState `json:"state"`
+
+	// Version Version the artifact belongs to; known catalog ids use the catalog value.
+	Version *string `json:"version,omitempty"`
+}
+
+// MirrorAgentArtifactsRequest Batch of per-artifact state reports from a mirror agent.
+type MirrorAgentArtifactsRequest struct {
+	// Artifacts Artifact reports; duplicate artifact identifiers keep the last report.
+	Artifacts []MirrorAgentArtifactReport `json:"artifacts"`
+}
+
+// MirrorAgentArtifactsResponse Acknowledgement of an artifact report batch.
+type MirrorAgentArtifactsResponse struct {
+	// Acknowledged Whether the reports were applied.
+	Acknowledged bool `json:"acknowledged"`
+
+	// Reported Number of accepted artifact reports.
+	Reported int `json:"reported"`
+
+	// ServerTime Server time when the reports were processed.
+	ServerTime time.Time `json:"server_time"`
+}
+
+// MirrorArtifact State of one artifact reported by a mirror agent.
+type MirrorArtifact struct {
+	// ArtifactId Stable artifact identifier.
+	ArtifactId string `json:"artifact_id"`
+
+	// Filename File name of the artifact.
+	Filename string `json:"filename"`
+
+	// PurgeRequestedAt Time a purge was requested; null when no purge is pending.
+	PurgeRequestedAt *time.Time `json:"purge_requested_at"`
+
+	// PurgedAt Time the purge was acknowledged; null when not purged.
+	PurgedAt *time.Time `json:"purged_at"`
+
+	// ReportedAt Time of the last state report.
+	ReportedAt time.Time `json:"reported_at"`
+
+	// State Reported availability state of an artifact on a mirror.
+	State MirrorArtifactState `json:"state"`
+
+	// Version Version the artifact belongs to.
+	//
+	// Examples: 1.9.4
+	Version string `json:"version"`
+}
+
+// MirrorArtifactCounts Aggregate artifact state counts for a mirror.
+type MirrorArtifactCounts struct {
+	// Available Artifacts reported available.
+	Available int `json:"available"`
+
+	// Failed Artifacts reported failed.
+	Failed int `json:"failed"`
+
+	// Pending Artifacts reported pending.
+	Pending int `json:"pending"`
+
+	// PendingPurge Artifacts with an unacknowledged purge request.
+	PendingPurge int `json:"pending_purge"`
+
+	// Purged Artifacts reported purged.
+	Purged int `json:"purged"`
+
+	// Total Total tracked artifacts.
+	Total int `json:"total"`
+}
+
+// MirrorArtifactState Reported availability state of an artifact on a mirror.
+type MirrorArtifactState string
+
+// MirrorArtifactsResponse Artifact state rows for one mirror.
+type MirrorArtifactsResponse struct {
+	Artifacts []MirrorArtifact `json:"artifacts"`
+
+	// MirrorId Mirror identifier.
+	MirrorId string `json:"mirror_id"`
+}
+
+// MirrorAuditEntry One administrative mirror mutation audit entry.
+type MirrorAuditEntry struct {
+	// Action Mutation action name.
+	//
+	// Examples: create_mirror, update_mirror, rotate_token, delete_mirror
+	Action string `json:"action"`
+
+	// Actor Operator recorded for the mutation.
+	Actor string `json:"actor"`
+
+	// After Mirror view snapshot after the mutation; omitted when not applicable.
+	After *map[string]any `json:"after,omitempty"`
+
+	// Before Mirror view snapshot before the mutation; omitted when not applicable.
+	Before *map[string]any `json:"before,omitempty"`
+
+	// CreatedAt Time the audit entry was recorded.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id Audit entry identifier.
+	Id int64 `json:"id"`
+
+	// MirrorId Affected mirror identifier.
+	MirrorId string `json:"mirror_id"`
+}
+
+// MirrorAuditList Mirror administration audit entries ordered newest first.
+type MirrorAuditList struct {
+	Items []MirrorAuditEntry `json:"items"`
+}
+
+// MirrorCreateRequest Document used to register a mirror.
+type MirrorCreateRequest struct {
+	// Asns Autonomous system numbers.
+	Asns *[]int64 `json:"asns,omitempty"`
+
+	// Enabled Whether the mirror is eligible for selection. Defaults to `true`.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Isps ISP names, deduplicated case-insensitively.
+	Isps *[]string `json:"isps,omitempty"`
+
+	// Kind Mirror kind; defaults to `managed`.
+	Kind *MirrorKind `json:"kind"`
+
+	// Name Display name of the mirror.
+	Name string `json:"name"`
+
+	// PublicBaseUrl Absolute http(s) base URL without query, fragment or userinfo; trailing slashes are trimmed.
+	PublicBaseUrl string `json:"public_base_url"`
+
+	// Regions Region selectors; two-letter country codes or `*`, normalized to upper case.
+	Regions *[]string `json:"regions,omitempty"`
+
+	// Weight Preference weight; higher values are preferred. Defaults to `100`.
+	Weight *int `json:"weight,omitempty"`
+}
+
 // MirrorDesiredArtifact An artifact the mirror agent should keep available.
 type MirrorDesiredArtifact struct {
 	// ArtifactId Stable artifact identifier.
@@ -154,12 +411,15 @@ type MirrorDesiredArtifact struct {
 	Version string `json:"version"`
 }
 
-// MirrorHeartbeatRequest Periodic status report from a mirror agent.
+// MirrorHeartbeatRequest Periodic status report from a mirror agent. The optional `artifacts` array is an additive extension accepted alongside the contract fields.
 type MirrorHeartbeatRequest struct {
 	// AgentVersion Version of the mirror agent software.
 	//
 	// Examples: 0.1.0
 	AgentVersion string `json:"agent_version"`
+
+	// Artifacts Additive per-artifact state reports applied with the heartbeat before the response is computed.
+	Artifacts *[]MirrorAgentArtifactReport `json:"artifacts,omitempty"`
 
 	// ArtifactsSynced Number of artifacts currently available on the mirror.
 	ArtifactsSynced *int `json:"artifacts_synced,omitempty"`
@@ -186,6 +446,14 @@ type MirrorHeartbeatResponse struct {
 	ServerTime time.Time `json:"server_time"`
 }
 
+// MirrorKind Kind of registered mirror.
+type MirrorKind string
+
+// MirrorList Registered mirrors.
+type MirrorList struct {
+	Mirrors []Mirror `json:"mirrors"`
+}
+
 // MirrorManifest Signed desired state for a mirror agent. `signature` is an Ed25519 signature over the canonical JSON serialization of this document with `signature` removed.
 type MirrorManifest struct {
 	// DesiredArtifacts Artifacts the mirror agent should hold.
@@ -207,6 +475,36 @@ type MirrorManifest struct {
 	Signature string `json:"signature"`
 }
 
+// MirrorPatchRequest Partial mirror update. At least one field or `rotate_token: true` is required; omitted fields are unchanged.
+type MirrorPatchRequest struct {
+	// Asns Autonomous system numbers.
+	Asns *[]int64 `json:"asns,omitempty"`
+
+	// Enabled Whether the mirror is eligible for selection.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Isps ISP names, deduplicated case-insensitively.
+	Isps *[]string `json:"isps,omitempty"`
+
+	// Kind Kind of registered mirror.
+	Kind *MirrorKind `json:"kind,omitempty"`
+
+	// Name Display name of the mirror.
+	Name *string `json:"name,omitempty"`
+
+	// PublicBaseUrl Absolute http(s) base URL without query, fragment or userinfo.
+	PublicBaseUrl *string `json:"public_base_url,omitempty"`
+
+	// Regions Region selectors; two-letter country codes or `*`.
+	Regions *[]string `json:"regions,omitempty"`
+
+	// RotateToken When true, generates a new agent token and returns it once in the response.
+	RotateToken *bool `json:"rotate_token,omitempty"`
+
+	// Weight Preference weight; higher values are preferred.
+	Weight *int `json:"weight,omitempty"`
+}
+
 // MirrorPurgeAckRequest Acknowledgement that a purge request has been completed.
 type MirrorPurgeAckRequest struct {
 	// ArtifactIds Artifact identifiers that were purged.
@@ -223,6 +521,47 @@ type MirrorPurgeAckResponse struct {
 
 	// ServerTime Server time when the acknowledgement was processed.
 	ServerTime time.Time `json:"server_time"`
+}
+
+// MirrorResponse Mirror document with an optional one-time agent token.
+type MirrorResponse struct {
+	// Mirror Registered download mirror without its agent token or token hash.
+	Mirror Mirror `json:"mirror"`
+
+	// Token One-time mirror agent token; present only when the mirror was created or its token was rotated.
+	Token *string `json:"token,omitempty"`
+}
+
+// PendingPurge Artifact purge request not yet acknowledged by the mirror agent.
+type PendingPurge struct {
+	// ArtifactId Artifact identifier.
+	ArtifactId string `json:"artifact_id"`
+
+	// Filename File name of the artifact.
+	Filename string `json:"filename"`
+
+	// MirrorId Mirror identifier.
+	MirrorId string `json:"mirror_id"`
+
+	// MirrorName Mirror display name.
+	MirrorName string `json:"mirror_name"`
+
+	// PurgeRequestedAt Time the purge was requested.
+	PurgeRequestedAt time.Time `json:"purge_requested_at"`
+
+	// ReportedAt Time of the last agent state report.
+	ReportedAt time.Time `json:"reported_at"`
+
+	// State Reported availability state of an artifact on a mirror.
+	State MirrorArtifactState `json:"state"`
+
+	// Version Version the artifact belongs to.
+	Version string `json:"version"`
+}
+
+// PendingPurgeList Pending artifact purge/revocation requests.
+type PendingPurgeList struct {
+	Items []PendingPurge `json:"items"`
 }
 
 // DownloadDistFileParams defines parameters for DownloadDistFile.
@@ -249,6 +588,42 @@ type DownloadPermalinkParams struct {
 	IfNoneMatch *string `json:"If-None-Match,omitempty"`
 }
 
+// AdminListMirrorAuditParams defines parameters for AdminListMirrorAudit.
+type AdminListMirrorAuditParams struct {
+	// MirrorId Only return audit entries for this mirror identifier.
+	MirrorId *string `form:"mirror_id,omitempty" json:"mirror_id,omitempty"`
+
+	// Limit Maximum number of audit entries to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// AdminCreateMirrorParams defines parameters for AdminCreateMirror.
+type AdminCreateMirrorParams struct {
+	// XAxlOperator Operator recorded in the audit log; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
+}
+
+// AdminDeleteMirrorParams defines parameters for AdminDeleteMirror.
+type AdminDeleteMirrorParams struct {
+	// XAxlOperator Operator recorded in the audit log; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
+}
+
+// AdminPatchMirrorParams defines parameters for AdminPatchMirror.
+type AdminPatchMirrorParams struct {
+	// IfMatch Optional current revision entity tag (`"3"`, `W/"3"` or a bare revision); `*` skips the revision check. A mismatched revision returns `409 revision_conflict`.
+	IfMatch *string `json:"If-Match,omitempty"`
+
+	// XAxlOperator Operator recorded in the audit log; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
+}
+
+// AdminRotateMirrorTokenParams defines parameters for AdminRotateMirrorToken.
+type AdminRotateMirrorTokenParams struct {
+	// XAxlOperator Operator recorded in the audit log; defaults to `admin`.
+	XAxlOperator *string `json:"X-Axl-Operator,omitempty"`
+}
+
 // ResolveDownloadParams defines parameters for ResolveDownload.
 type ResolveDownloadParams struct {
 	// ArtifactId Stable artifact identifier.
@@ -260,6 +635,15 @@ type ResolveDownloadParams struct {
 	// Arch Optional client architecture hint used to pick architecture-specific sources.
 	Arch *DownloadArch `form:"arch,omitempty" json:"arch,omitempty"`
 }
+
+// AdminCreateMirrorJSONRequestBody defines body for AdminCreateMirror for application/json ContentType.
+type AdminCreateMirrorJSONRequestBody = MirrorCreateRequest
+
+// AdminPatchMirrorJSONRequestBody defines body for AdminPatchMirror for application/json ContentType.
+type AdminPatchMirrorJSONRequestBody = MirrorPatchRequest
+
+// MirrorAgentArtifactsJSONRequestBody defines body for MirrorAgentArtifacts for application/json ContentType.
+type MirrorAgentArtifactsJSONRequestBody = MirrorAgentArtifactsRequest
 
 // MirrorAgentHeartbeatJSONRequestBody defines body for MirrorAgentHeartbeat for application/json ContentType.
 type MirrorAgentHeartbeatJSONRequestBody = MirrorHeartbeatRequest

@@ -140,7 +140,8 @@ paths:
       summary: List security advisories for administration
       description: >-
         Lists advisories in every status with cursor pagination. Requires an
-        admin bearer token with a security read or authoring role.
+        admin bearer token: either the static admin token or an OIDC access
+        token carrying the `security` role.
       security:
         - AdminBearer: []
       parameters:
@@ -237,8 +238,8 @@ paths:
       summary: Create a security advisory
       description: >-
         Creates an advisory in `active` status. The server allocates the
-        advisory identifier. Requires an admin bearer token with a security
-        authoring role.
+        advisory identifier. Requires an admin bearer token: either the static
+        admin token or an OIDC access token carrying the `security` role.
       security:
         - AdminBearer: []
       requestBody:
@@ -335,7 +336,8 @@ paths:
         Replaces the editable advisory document, sets status to `revised` when
         the advisory was active, and increments the advisory revision. Requires
         `If-Match` to match the current revision. Revoked advisories cannot be
-        edited.
+        edited. Requires an admin bearer token: either the static admin token
+        or an OIDC access token carrying the `security` role.
       security:
         - AdminBearer: []
       parameters:
@@ -442,7 +444,8 @@ paths:
       description: >-
         Marks the advisory as `revoked`, records `revoked_at` and removes its
         rules from the public feed. Requires `If-Match` to match the current
-        revision.
+        revision. Requires an admin bearer token: either the static admin token
+        or an OIDC access token carrying the `security` role.
       security:
         - AdminBearer: []
       parameters:
@@ -524,8 +527,8 @@ paths:
       summary: List security rules for administration
       description: >-
         Lists security rules with cursor pagination, optionally filtered by
-        advisory. Requires an admin bearer token with a security read or
-        authoring role.
+        advisory. Requires an admin bearer token: either the static admin token
+        or an OIDC access token carrying the `security` role.
       security:
         - AdminBearer: []
       parameters:
@@ -617,8 +620,8 @@ paths:
       summary: Create a security rule
       description: >-
         Creates a rule attached to an advisory. The server allocates the rule
-        identifier. Requires an admin bearer token with a security authoring
-        role.
+        identifier. Requires an admin bearer token: either the static admin
+        token or an OIDC access token carrying the `security` role.
       security:
         - AdminBearer: []
       requestBody:
@@ -713,7 +716,9 @@ paths:
       summary: Update a security rule
       description: >-
         Replaces the editable fields of a rule and increments its revision.
-        Requires `If-Match` to match the current revision.
+        Requires `If-Match` to match the current revision. Requires an admin
+        bearer token: either the static admin token or an OIDC access token
+        carrying the `security` role.
       security:
         - AdminBearer: []
       parameters:
@@ -803,14 +808,215 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/security/rules/{id}/revoke:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Security rule identifier.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    post:
+      operationId: adminRevokeSecurityRule
+      tags: [Security admin]
+      summary: Revoke a security rule
+      description: >-
+        Marks the rule as `revoked`, records `revoked_at`, increments its
+        revision and removes it from the public feed. Requires `If-Match` to
+        match the current revision. Requires an admin bearer token: either the
+        static admin token or an OIDC access token carrying the `security` role.
+      security:
+        - AdminBearer: []
+      parameters:
+        - $ref: "#/components/parameters/SecurityIfMatchParam"
+        - name: X-Axl-Operator
+          in: header
+          required: false
+          description: Operator recorded in the audit trail; defaults to `admin`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: The revoked rule with its status, revision and revocation timestamp.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokedSecurityRule"
+        "400":
+          description: The `If-Match` header or operator header is missing or malformed.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `security` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No rule exists with this identifier.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The `If-Match` revision does not match the current revision.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflictError"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/security/evaluate:
+    post:
+      operationId: adminEvaluateSecurity
+      tags: [Security admin]
+      summary: Evaluate security rules against an inventory
+      description: >-
+        Evaluates active rules belonging to non-revoked advisories against the
+        supplied instance inventory and returns the matching rules together
+        with the highest-priority action. When `rule_ids` is supplied, every
+        listed rule must exist and only those rules are evaluated. Requires an
+        admin bearer token: either the static admin token or an OIDC access
+        token carrying the `security` role.
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EvaluateRequest"
+      responses:
+        "200":
+          description: Matching rules and the highest-priority action.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluateResponse"
+        "400":
+          description: The inventory or rule filter fails validation.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `security` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: One of the requested `rule_ids` does not exist.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The security service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
 components:
   securitySchemes:
     AdminBearer:
       type: http
       scheme: bearer
       description: >-
-        Bearer token forwarded by AxoAdmin after Cloudflare Access JWT
-        validation. The security service maps the principal to roles.
+        Static admin bearer token (`ADMIN_TOKEN`) or an OIDC access token
+        carrying the `security` role (the `admin` role grants all roles). The
+        static token may be forwarded by AxoAdmin after Cloudflare Access JWT
+        validation; OIDC tokens are verified against the configured issuer,
+        audience and role claim.
   parameters:
     SecurityIfMatchParam:
       name: If-Match
@@ -1133,6 +1339,10 @@ components:
       type: string
       description: Action the launcher should take when the rule matches.
       enum: [warn, block_install, block_launch]
+    SecurityRuleStatus:
+      type: string
+      description: Lifecycle status of a security rule.
+      enum: [active, revoked]
     SecurityRule:
       type: object
       additionalProperties: false
@@ -1181,6 +1391,165 @@ components:
         next_cursor:
           type: [string, "null"]
           description: Opaque cursor for the next page; null when there are no more results.
+    RevokedSecurityRule:
+      type: object
+      additionalProperties: false
+      description: Additive representation of a revoked rule including status and revision.
+      required: [id, advisory_id, action, match, remediation, status, revision, revoked_at]
+      properties:
+        id:
+          type: string
+          description: Stable rule identifier.
+        advisory_id:
+          type: string
+          description: Identifier of the advisory this rule belongs to.
+        action:
+          $ref: "#/components/schemas/SecurityRuleAction"
+        match:
+          $ref: "#/components/schemas/RuleExpr"
+        remediation:
+          $ref: "#/components/schemas/RuleRemediation"
+        status:
+          $ref: "#/components/schemas/SecurityRuleStatus"
+        revision:
+          type: integer
+          minimum: 1
+          description: Monotonic rule revision after revocation.
+        revoked_at:
+          type: string
+          format: date-time
+          description: Time the rule was revoked.
+    EvaluateMinecraft:
+      type: object
+      additionalProperties: false
+      description: Minecraft version of the evaluated inventory.
+      required: [version]
+      properties:
+        version:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Minecraft version string.
+          examples: ["1.20.1"]
+    EvaluateLoader:
+      type: object
+      additionalProperties: false
+      description: Mod loader installed in the evaluated inventory.
+      required: [type, version]
+      properties:
+        type:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Loader type, for example `fabric`, `forge` or `neoforge`.
+          examples: [fabric]
+        version:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Loader version string.
+          examples: ["0.15.11"]
+    EvaluateMod:
+      type: object
+      additionalProperties: false
+      description: Installed mod entry in the evaluated inventory.
+      required: [id, version]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Mod identifier.
+          examples: [example-mod]
+        version:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Installed mod version string.
+          examples: ["2.4.1"]
+    EvaluateInventory:
+      type: object
+      additionalProperties: false
+      description: Instance inventory evaluated against active security rules.
+      required: [minecraft]
+      properties:
+        minecraft:
+          $ref: "#/components/schemas/EvaluateMinecraft"
+        loader:
+          $ref: "#/components/schemas/EvaluateLoader"
+        mods:
+          type: array
+          maxItems: 10000
+          description: Installed mods.
+          items:
+            $ref: "#/components/schemas/EvaluateMod"
+    EvaluateRequest:
+      type: object
+      additionalProperties: false
+      description: Inventory and optional rule filter supplied to rule evaluation.
+      required: [inventory]
+      properties:
+        inventory:
+          $ref: "#/components/schemas/EvaluateInventory"
+        rule_ids:
+          type: array
+          maxItems: 500
+          description: >-
+            Optional list of rule identifiers to evaluate; omitted or null
+            evaluates every active rule of non-revoked advisories. Every listed
+            identifier must exist.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+    EvaluateAdvisory:
+      type: object
+      additionalProperties: false
+      description: Advisory metadata included with an evaluation match.
+      required: [title, severity, remediation]
+      properties:
+        title:
+          type: string
+          description: Advisory title.
+        severity:
+          $ref: "#/components/schemas/AdvisorySeverity"
+        remediation:
+          type: string
+          description: Advisory remediation text.
+    EvaluateMatch:
+      type: object
+      additionalProperties: false
+      description: One rule matched during evaluation.
+      required: [rule_id, advisory_id, action, remediation, advisory]
+      properties:
+        rule_id:
+          type: string
+          description: Identifier of the matched rule.
+        advisory_id:
+          type: string
+          description: Identifier of the advisory the rule belongs to.
+        action:
+          $ref: "#/components/schemas/SecurityRuleAction"
+        remediation:
+          $ref: "#/components/schemas/RuleRemediation"
+        advisory:
+          $ref: "#/components/schemas/EvaluateAdvisory"
+    EvaluateResponse:
+      type: object
+      additionalProperties: false
+      description: Result of evaluating security rules against an inventory.
+      required: [matches, action]
+      properties:
+        matches:
+          type: array
+          description: Matching rules ordered by rule identifier.
+          items:
+            $ref: "#/components/schemas/EvaluateMatch"
+        action:
+          description: Highest-priority matched action; null when no rule matches.
+          oneOf:
+            - $ref: "#/components/schemas/SecurityRuleAction"
+            - type: "null"
     SignedSecurityFeed:
       type: object
       additionalProperties: false

@@ -39,7 +39,9 @@ services:
     depends_on: [loki]
 
   grafana:
-    image: grafana/grafana-oss:latest
+    # grafana/grafana is the maintained OSS image; grafana/grafana-oss stopped
+    # receiving updates after Grafana 12.4.0.
+    image: grafana/grafana:latest
     restart: unless-stopped
     networks: [edge]
     depends_on: [prometheus, loki]

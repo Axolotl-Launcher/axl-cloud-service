@@ -3,19 +3,22 @@
 
 import {
   ApiError,
-  assertBearer,
+  authorizeAdmin,
   badRequest,
   createLogger,
+  createOidcVerifier,
   createService,
   notFound,
   sendConditional,
   strongEtag,
+  type AdminAuthorizationSuccess,
   type CreateServiceOptions,
   type Logger,
+  type OidcVerifier,
   type OpenApiOptions,
   type ServiceInstance,
 } from "@axl-cloud/service-kit";
-import { DEFAULT_SERVICE_VERSION } from "./config.ts";
+import { DEFAULT_SERVICE_VERSION, type OidcConfig } from "./config.ts";
 import {
   ANNOUNCEMENT_STATUSES,
   type AnnouncementList,
@@ -66,6 +69,8 @@ export interface CreateAppDependencies {
   repo: AnnouncementRepository;
   resolver?: RecommendedVersionResolver | undefined;
   adminToken?: string | undefined;
+  oidc?: OidcVerifier | undefined;
+  oidcConfig?: OidcConfig | undefined;
   now?: (() => Date) | undefined;
   logger?: Logger | undefined;
   version?: string | undefined;
@@ -166,6 +171,14 @@ function readActor(request: Request, body: unknown): string {
   return "admin";
 }
 
+function resolveAdminActor(
+  auth: AdminAuthorizationSuccess,
+  request: Request,
+  body: unknown,
+): string {
+  return auth.method === "oidc" ? auth.actor : readActor(request, body);
+}
+
 async function resolveJsonBody(body: unknown, request: Request): Promise<unknown> {
   if (body !== undefined) {
     if (typeof body !== "string") return body;
@@ -244,6 +257,18 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   const repo = deps.repo;
   const resolver = deps.resolver ?? new UnavailableRecommendedVersionResolver();
   const adminToken = deps.adminToken;
+  const oidc =
+    deps.oidc ??
+    (deps.oidcConfig === undefined
+      ? undefined
+      : createOidcVerifier({
+          issuer: deps.oidcConfig.issuer,
+          audience: deps.oidcConfig.audience,
+          jwksUrl: deps.oidcConfig.jwksUrl,
+          roleClaim: deps.oidcConfig.roleClaim,
+          roleMap: deps.oidcConfig.roleMap,
+          defaultRoles: deps.oidcConfig.defaultRoles,
+        }));
   const now = deps.now ?? (() => new Date());
   const version = deps.version ?? DEFAULT_SERVICE_VERSION;
   const logger = deps.logger ?? createLogger({ service: "announcements", level: "info" });
@@ -271,8 +296,10 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
 
   const app = createService(serviceOptions);
 
-  const assertAdmin = (request: Request): void => {
-    assertBearer(request, adminToken);
+  const authorizeAdminRequest = async (request: Request): Promise<AdminAuthorizationSuccess> => {
+    const result = await authorizeAdmin(request, { adminToken, oidc }, ["announcement"]);
+    if (!result.ok) throw result.error;
+    return result;
   };
 
   app.get("/api/public/announcements", async ({ request }) => {
@@ -433,7 +460,7 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   });
 
   app.get("/v1/admin/announcements", async ({ request, set }) => {
-    assertAdmin(request);
+    await authorizeAdminRequest(request);
     const params = new URL(request.url).searchParams;
     const nowIso = now().toISOString();
 
@@ -501,9 +528,12 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   });
 
   app.post("/v1/admin/announcements", async ({ request, requestId, set, body }) => {
-    assertAdmin(request);
+    const auth = await authorizeAdminRequest(request);
     const parsed = await resolveJsonBody(body, request);
-    const extraction = extractOperator(request, parsed);
+    const extraction =
+      auth.method === "oidc"
+        ? extractOperator(request, parsed, auth.actor)
+        : extractOperator(request, parsed);
     if (!extraction.ok) throw badRequest("validation_failed", extraction.message);
     const outcome = validateAnnouncementWrite(extraction.value.body, {
       defaultLangFallback: "zh-CN",
@@ -530,7 +560,7 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   });
 
   app.patch("/v1/admin/announcements/:id", async ({ request, params, requestId, set, body }) => {
-    assertAdmin(request);
+    const auth = await authorizeAdminRequest(request);
     const id = parsePathId(params.id);
     const expectedRevision = readIfMatchRequired(request);
     const existing = await repo.get(id);
@@ -540,7 +570,10 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
     }
 
     const parsed = await resolveJsonBody(body, request);
-    const extraction = extractOperator(request, parsed);
+    const extraction =
+      auth.method === "oidc"
+        ? extractOperator(request, parsed, auth.actor)
+        : extractOperator(request, parsed);
     if (!extraction.ok) throw badRequest("validation_failed", extraction.message);
     const outcome = validateAnnouncementWrite(extraction.value.body, {
       defaultLangFallback: existing.default_lang,
@@ -570,10 +603,10 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   });
 
   app.delete("/v1/admin/announcements/:id", async ({ request, params, requestId, set, body }) => {
-    assertAdmin(request);
+    const auth = await authorizeAdminRequest(request);
     const id = parsePathId(params.id);
     const expectedRevision = readIfMatchOptional(request);
-    const actor = readActor(request, body);
+    const actor = resolveAdminActor(auth, request, body);
     const nowIso = now().toISOString();
     const result: DeleteResult = await repo.deleteDraft(id, {
       expectedRevision,
@@ -591,7 +624,7 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   });
 
   app.get("/v1/admin/announcements/:id", async ({ request, params, set }) => {
-    assertAdmin(request);
+    await authorizeAdminRequest(request);
     const id = parsePathId(params.id);
     const record = await repo.get(id);
     if (record === null) throw notFound("Announcement not found");
@@ -602,10 +635,10 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   app.post(
     "/v1/admin/announcements/:id/publish",
     async ({ request, params, requestId, set, body }) => {
-      assertAdmin(request);
+      const auth = await authorizeAdminRequest(request);
       const id = parsePathId(params.id);
       const expectedRevision = readIfMatchOptional(request);
-      const actor = readActor(request, body);
+      const actor = resolveAdminActor(auth, request, body);
       const nowIso = now().toISOString();
       const result: PublishResult = await repo.publish(id, {
         expectedRevision,
@@ -632,10 +665,10 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   app.post(
     "/v1/admin/announcements/:id/withdraw",
     async ({ request, params, requestId, set, body }) => {
-      assertAdmin(request);
+      const auth = await authorizeAdminRequest(request);
       const id = parsePathId(params.id);
       const expectedRevision = readIfMatchOptional(request);
-      const actor = readActor(request, body);
+      const actor = resolveAdminActor(auth, request, body);
       const nowIso = now().toISOString();
       const result: WithdrawResult = await repo.withdraw(id, {
         expectedRevision,

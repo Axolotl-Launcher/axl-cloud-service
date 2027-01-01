@@ -17,7 +17,7 @@ It provides:
 - `/healthz` and `/readyz` endpoints
 - Prometheus metrics served only on an internal listener (`/metrics`)
 - trusted-proxy client IP resolution, optional Cloudflare-only origin gate
-- security headers, CORS helper, admin/service authentication, GitHub webhook verification
+- security headers, CORS helper, admin/service authentication (static token and optional OIDC role-based authorization), GitHub webhook verification
 - subpackages `ratelimit`, `etag`, and `httprange`
 
 ## Configuration
@@ -28,23 +28,34 @@ the result. For tests, use `servicekit.ConfigFromLookup(func(string) string)`
 (explicit empty values override defaults). `servicekit.DefaultConfig(name)`
 builds a validated-by-default config in code.
 
-| Variable                 | Config field        | Default               | Notes                                                              |
-| ------------------------ | ------------------- | --------------------- | ------------------------------------------------------------------ |
-| `SERVICE_NAME`           | `ServiceName`       | required              | `[A-Za-z0-9._-]`, used in logs, health and metrics labels          |
-| `SERVICE_VERSION`        | `Version`           | empty                 | shown in `/healthz` and attached to logs when set                  |
-| `HTTP_ADDR`              | `HTTPAddr`          | `:8080`               | public listener (`host:port`)                                      |
-| `INTERNAL_ADDR`          | `InternalAddr`      | `:9090`               | internal listener serving only `/metrics`; set to empty to disable |
-| `LOG_LEVEL`              | `LogLevel`          | `info`                | `debug`, `info`, `warn`, `error`                                   |
-| `TRUSTED_PROXY_CIDRS`    | `TrustedProxyCIDRs` | `127.0.0.0/8,::1/128` | comma-separated CIDRs; empty trusts no forwarding headers          |
-| `ADMIN_TOKEN`            | `AdminToken`        | empty                 | admin routes return `503 admin_auth_unconfigured` until set        |
-| `INTERNAL_SERVICE_TOKEN` | `ServiceToken`      | empty                 | service routes return `503 service_auth_unconfigured` until set    |
-| `GITHUB_WEBHOOK_SECRET`  | `WebhookSecret`     | empty                 | webhook routes return `503 webhook_secret_unconfigured` until set  |
-| `REQUEST_TIMEOUT`        | `RequestTimeout`    | `15s`                 | Go duration (`15s`, `2m`) or integer seconds                       |
-| `MAX_BODY_BYTES`         | `MaxBodyBytes`      | `1048576` (1 MiB)     | decimal bytes                                                      |
+| Variable                 | Config field        | Default               | Notes                                                                    |
+| ------------------------ | ------------------- | --------------------- | ------------------------------------------------------------------------ |
+| `SERVICE_NAME`           | `ServiceName`       | required              | `[A-Za-z0-9._-]`, used in logs, health and metrics labels                |
+| `SERVICE_VERSION`        | `Version`           | empty                 | shown in `/healthz` and attached to logs when set                        |
+| `HTTP_ADDR`              | `HTTPAddr`          | `:8080`               | public listener (`host:port`)                                            |
+| `INTERNAL_ADDR`          | `InternalAddr`      | `:9090`               | internal listener serving only `/metrics`; set to empty to disable       |
+| `LOG_LEVEL`              | `LogLevel`          | `info`                | `debug`, `info`, `warn`, `error`                                         |
+| `TRUSTED_PROXY_CIDRS`    | `TrustedProxyCIDRs` | `127.0.0.0/8,::1/128` | comma-separated CIDRs; empty trusts no forwarding headers                |
+| `ADMIN_TOKEN`            | `AdminToken`        | empty                 | admin routes return `503 admin_auth_unconfigured` until set              |
+| `INTERNAL_SERVICE_TOKEN` | `ServiceToken`      | empty                 | service routes return `503 service_auth_unconfigured` until set          |
+| `GITHUB_WEBHOOK_SECRET`  | `WebhookSecret`     | empty                 | webhook routes return `503 webhook_secret_unconfigured` until set        |
+| `REQUEST_TIMEOUT`        | `RequestTimeout`    | `15s`                 | Go duration (`15s`, `2m`) or integer seconds                             |
+| `MAX_BODY_BYTES`         | `MaxBodyBytes`      | `1048576` (1 MiB)     | decimal bytes                                                            |
+| `OIDC_ISSUER`            | `OIDCIssuer`        | empty                 | exact `iss` match and discovery base URL; all OIDC vars empty = disabled |
+| `OIDC_AUDIENCE`          | `OIDCAudience`      | empty                 | required when OIDC is enabled; `aud` string or array                     |
+| `OIDC_JWKS_URL`          | `OIDCJWKSURL`       | empty                 | optional absolute http(s) URL; otherwise discovery provides `jwks_uri`   |
+| `OIDC_ROLE_CLAIM`        | `OIDCRoleClaim`     | `roles`               | claim with a string array or space/comma-separated string                |
+| `OIDC_ROLE_MAP`          | `OIDCRoleMap`       | empty                 | optional JSON object mapping claim values to a role or role array        |
+| `OIDC_DEFAULT_ROLES`     | `OIDCDefaultRoles`  | empty                 | comma-separated roles granted to every valid OIDC token                  |
 
 Secrets are never logged. `Config` implements `slog.LogValuer` and
 `fmt.Stringer` with redacted output (`admin_token_set`, etc.). `Validate()`
-returns errors that never include secret values.
+returns errors that never include secret values. OIDC access tokens are never
+logged; verification failures are logged at debug/warn level without the
+token. If any OIDC variable is set, `OIDC_ISSUER` and `OIDC_AUDIENCE` are
+required, and configured URLs must be absolute `http(s)` URLs.
+`OIDC_ROLE_MAP` must be a JSON object whose values are strings or arrays of
+strings.
 
 ## Quick start
 
@@ -148,7 +159,7 @@ logged, so `status`, `response_bytes` and `error_code` are final.
 
 Guidance for service-specific middleware:
 
-- Mount route-level middleware on routes or groups: `srv.Echo.GET(path, handler, srv.AdminAuth())`.
+- Mount route-level middleware on routes or groups: `srv.Echo.GET(path, handler, srv.AdminAuth())` for static tokens or `srv.Echo.GET(path, handler, srv.RequireRoles("release"))` for OIDC role checks with static `ADMIN_TOKEN` fallback.
 - Rate limiting (`ratelimit.Middleware` / `(*ratelimit.Limiter).Middleware`) is
   route-level by design so different routes can use different rates and key
   functions (install ID, resolved IP, API key). The default key is `servicekit.RealIP`.
@@ -194,15 +205,72 @@ Every error response uses the same JSON shape:
 
 Authentication failures:
 
-| Middleware                              | Unconfigured                      | Bad credentials                                 |
-| --------------------------------------- | --------------------------------- | ----------------------------------------------- |
-| `AdminAuth` / `srv.AdminAuth()`         | `503 admin_auth_unconfigured`     | `401 unauthorized` + `WWW-Authenticate: Bearer` |
-| `ServiceAuth` / `srv.ServiceAuth()`     | `503 service_auth_unconfigured`   | `401 unauthorized`                              |
-| `GitHubWebhook` / `srv.GitHubWebhook()` | `503 webhook_secret_unconfigured` | `401 invalid_signature`                         |
-| Cloudflare-only gate                    | disabled by default               | `403 cloudflare_only`                           |
-| Rate limiter                            | n/a                               | `429 rate_limited` + `Retry-After`              |
+| Middleware                               | Unconfigured                      | Bad credentials                                                                      |
+| ---------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------ |
+| `AdminAuth` / `srv.AdminAuth()`          | `503 admin_auth_unconfigured`     | `401 unauthorized` + `WWW-Authenticate: Bearer`                                      |
+| `RequireRoles` / `srv.RequireRoles(...)` | `503 admin_auth_unconfigured`     | `401 unauthorized`; valid token without role → `403 forbidden` (`insufficient role`) |
+| `ServiceAuth` / `srv.ServiceAuth()`      | `503 service_auth_unconfigured`   | `401 unauthorized`                                                                   |
+| `GitHubWebhook` / `srv.GitHubWebhook()`  | `503 webhook_secret_unconfigured` | `401 invalid_signature`                                                              |
+| Cloudflare-only gate                     | disabled by default               | `403 cloudflare_only`                                                                |
+| Rate limiter                             | n/a                               | `429 rate_limited` + `Retry-After`                                                   |
 
-All credential comparisons are constant time (`ConstantTimeEqual`, `hmac.Equal`).
+All token comparisons are constant time (`ConstantTimeEqual`, `hmac.Equal`).
+
+### OIDC role-based admin authorization
+
+`RequireRoles(required ...string)` and `AuthorizeRoles(c, required...)` accept
+an `Authorization: Bearer <token>` admin credential from either source:
+
+1. **Static break-glass token**: when `ADMIN_TOKEN` is non-empty and matches in
+   constant time, the request is allowed as full admin. `Operator(c)` stays
+   empty so handlers keep using `X-Axl-Operator`/body operator handling.
+2. **OIDC access token**: verified with `github.com/golang-jwt/jwt/v5` against
+   the configured issuer/audience and cached JWKS. Supported algorithms are
+   `RS256`, `RS384`, `RS512`, `ES256`, `ES384` and `EdDSA`; RSA, EC
+   (`P-256`/`P-384`) and OKP (`Ed25519`) JWKs are supported. `alg=none` and
+   HMAC tokens are rejected. `iss` must exactly equal `OIDC_ISSUER`, `aud`
+   must contain `OIDC_AUDIENCE` (string or array), `exp`/`nbf` are checked
+   with a 30 second leeway, and a non-empty `sub` or `email` is required.
+   Verification failures return `401 unauthorized` without leaking details;
+   tokens are never logged.
+
+Resolved roles combine the `OIDC_ROLE_CLAIM` values (mapped through
+`OIDC_ROLE_MAP`, unmapped values passing through), plus `OIDC_DEFAULT_ROLES`.
+A token with the role `admin` passes every role check. `Required` roles are
+matched as "any of"; passing no required roles accepts any valid OIDC token. A
+valid token without a required role receives `403 forbidden` with message
+`insufficient role`. When neither `ADMIN_TOKEN` nor OIDC is configured,
+`RequireRoles` keeps the `AdminAuth` behavior (`503 admin_auth_unconfigured`).
+
+On OIDC success the resolved identity (`email`, falling back to `sub`, then
+`name`) is stored in the request context and exposed as `servicekit.Operator(c)`;
+roles are exposed via `servicekit.Roles(c)`. Handlers should prefer
+`Operator(c)` when non-empty for audit fields, then fall back to their existing
+operator header/body handling.
+
+`AuthorizeOIDC(c, required...)` performs the same OIDC verification and role
+check without accepting the static admin token; services use it for endpoints
+with their own dedicated static fallback token.
+
+JWKS and discovery documents are fetched lazily with a 5 second HTTP timeout,
+cached according to `Cache-Control: max-age` (default 5 minutes), and refreshed
+when an unknown `kid` is encountered (rate limited to once per 30 seconds). If
+`OIDC_JWKS_URL` is empty, the JWKS URL is read from
+`${OIDC_ISSUER}/.well-known/openid-configuration` (`jwks_uri`).
+
+#### Cloudflare Access
+
+When Cloudflare Access protects the admin application, set:
+
+```bash
+OIDC_ISSUER=https://<team>.cloudflareaccess.com
+OIDC_AUDIENCE=<Access application AUD tag>
+OIDC_JWKS_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+# Either map Access groups/policies to roles or grant a default role:
+OIDC_ROLE_MAP='{"Axolotl-Release":["release"],"Platform Admins":["admin"]}'
+# or, when the Access application already restricts membership:
+OIDC_DEFAULT_ROLES=release
+```
 
 ## Health and readiness
 

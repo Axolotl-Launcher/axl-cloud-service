@@ -96,8 +96,8 @@ func run() error {
 	if cfg.DatabaseURL == "" {
 		logger.Warn("DATABASE_URL is empty; using the in-memory store (data is not persisted)")
 	}
-	if cfg.Service.AdminToken == "" {
-		logger.Warn("ADMIN_TOKEN is empty; admin API requests respond with 503 admin_auth_unconfigured")
+	if cfg.Service.AdminToken == "" && !cfg.Service.OIDCEnabled() {
+		logger.Warn("ADMIN_TOKEN and OIDC are not configured; admin API requests respond with 503 admin_auth_unconfigured")
 	}
 	if cfg.InternalServiceToken == "" {
 		logger.Warn("INTERNAL_SERVICE_TOKEN is empty; updates internal API requests are sent without a bearer token")
@@ -108,6 +108,7 @@ func run() error {
 
 	api.Register(server.Echo, st, api.Options{
 		AdminToken:                cfg.Service.AdminToken,
+		Auth:                      server,
 		Catalog:                   catalogClient,
 		HeartbeatTTL:              cfg.HeartbeatTTL,
 		DefaultRegion:             cfg.DefaultRegion,

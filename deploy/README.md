@@ -116,6 +116,8 @@ container logs).
 
 - UI: `http://127.0.0.1:${GRAFANA_PORT:-3000}` (loopback-bound by default;
   reach it through an SSH tunnel or Cloudflare Access/Tunnel in production).
+- Image: `grafana/grafana` (the maintained OSS repository; `grafana/grafana-oss`
+  stopped receiving updates after Grafana 12.4.0).
 - Login: `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `deploy/.env`
   (sign-up and anonymous access are disabled).
 - Dashboards live in `observability/grafana/dashboards/` and are provisioned

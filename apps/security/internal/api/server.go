@@ -50,6 +50,10 @@ type Options struct {
 	AdminToken string
 	FeedMaxAge time.Duration
 	Now        func() time.Time
+	// Auth optionally supplies servicekit role-based admin authentication
+	// (OIDC or static ADMIN_TOKEN fallback). When nil, AdminToken uses
+	// servicekit.AdminAuth and OIDC is unavailable.
+	Auth *servicekit.Server
 }
 
 // Handler wires the store and signer into Echo routes.
@@ -83,7 +87,11 @@ func Register(e *echo.Echo, st store.Store, signer *signing.Signer, opts Options
 	e.HEAD("/v1/security/feed", h.getFeed, cors)
 	e.OPTIONS("/v1/security/feed", h.feedOptions, cors)
 
-	admin := e.Group("/v1/admin/security", servicekit.AdminAuth(opts.AdminToken), h.adminMiddleware)
+	adminAuth := servicekit.AdminAuth(opts.AdminToken)
+	if opts.Auth != nil {
+		adminAuth = opts.Auth.RequireRoles("security")
+	}
+	admin := e.Group("/v1/admin/security", adminAuth, h.adminMiddleware)
 	admin.GET("/advisories", h.adminListAdvisories)
 	admin.POST("/advisories", h.adminCreateAdvisory)
 	admin.PATCH("/advisories/:id", h.adminUpdateAdvisory)
@@ -114,6 +122,9 @@ func (h *Handler) now() time.Time {
 }
 
 func (h *Handler) adminOperator(c *echo.Context) (string, *servicekit.APIError) {
+	if operator := strings.TrimSpace(servicekit.Operator(c)); operator != "" {
+		return operator, nil
+	}
 	operator := strings.TrimSpace(c.Request().Header.Get(HeaderOperator))
 	if operator == "" {
 		return DefaultOperator, nil

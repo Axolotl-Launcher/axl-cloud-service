@@ -48,7 +48,8 @@ database.
    kinds, recommended version range), `priority`, `type`, schedule and
    `notify_on_edit`. Existing Supabase rows are migrated once through the
    admin API.
-3. **Grafana OSS** joins `deploy/observability/`: provisioned Prometheus and
+3. **Grafana** (`grafana/grafana`; the maintained OSS image — `grafana/grafana-oss`
+   stopped updating after 12.4.0) joins `deploy/observability/`: provisioned Prometheus and
    Loki data sources, a starter `axl-cloud-overview` dashboard (gateway
    request rate/latency/status/rate limits, service metrics, container logs),
    loopback-bound port and deployment-provided admin credentials.
