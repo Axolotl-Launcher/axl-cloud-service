@@ -121,6 +121,13 @@ and an explicit execute flag, and is idempotent/resumable.
      files with their parent artifacts), 100% Release/Beta plans per
      platform/kind, and re-stages public files through the assets internal API
      from the legacy `/dist` URLs.
+   - The legacy server prunes local files for older versions (their `/dist`
+     URLs 302 to GitHub), so split the import: first
+     `--skip-assets --only <pruned versions>` for metadata-only rows
+     (`ready=false`), then `--only <locally retained versions>` with assets
+     enabled. `--legacy-fetch-base` may temporarily point at a loopback mirror
+     of the old dist files while `--legacy-dist-base` keeps public `source_url`
+     values.
    - Verify imported versions against `/api/versions` golden snapshots, check
      `distdata` volume file count/checksums, `/latest` and download catalog
      via the new service, and `/dist` HEAD/Range/302 behaviour.
