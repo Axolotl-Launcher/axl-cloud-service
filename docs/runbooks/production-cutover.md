@@ -3,10 +3,10 @@
 
 # Production cutover and blue-green runbook
 
-Status: planned procedure (not yet executed against production). Describes how
-to replace the legacy scattered services (Axolotl-Update-Server, Vercel AxoAdmin,
-Supabase announcements/audit logs) with the cluster and how to switch or roll
-back traffic per route class.
+This is the original cutover plan for replacing the legacy update server,
+Vercel AxoAdmin and Supabase with the cluster. See the
+[Rainyun operations runbook](rainyun-operations.md) for the live topology,
+current rollback procedure, and the status of retired services.
 
 ## 0. Topology and moving parts
 

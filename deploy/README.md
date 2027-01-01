@@ -5,6 +5,9 @@
 
 Production stack for the Axolotl cloud ecosystem.
 
+See the [Rainyun operations runbook](../docs/runbooks/rainyun-operations.md)
+for the active production topology, release verification, and incident triage.
+
 ## Files
 
 - `compose.yaml` — gateway, all services, Postgres 18, Caddy, volumes.
@@ -165,7 +168,7 @@ Cross-service data access is not granted; services talk over internal HTTP with
 
 ## Backups
 
-- Nightly `pg_dump` of `axl_cloud`.
+- Schedule a nightly `pg_dump` of `axl_cloud` and verify the archived copies.
 - `distdata` can be re-staged from GitHub releases; keep the manifest rows
   (database) for 302 fallback behaviour.
 

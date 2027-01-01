@@ -34,6 +34,8 @@ scripts/                  仓库检查与契约脚本
 
 完整规划归档在 [`docs/plans/2026-12-31-axl-cloud-service-plan.md`](docs/plans/2026-12-31-axl-cloud-service-plan.md)。
 
+生产发布、流量排障和恢复见 [Rainyun 运维手册](docs/runbooks/rainyun-operations.md)。
+
 ## 本地开发
 
 前置：Node.js 26、pnpm 12、Bun 1.5、Go 1.27、Docker（本地 Postgres）。
