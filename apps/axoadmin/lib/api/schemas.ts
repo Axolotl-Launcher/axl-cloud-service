@@ -188,7 +188,7 @@ export const updateVersionSchema = z.object({
 });
 export const updateVersionListSchema = z.object({ versions: z.array(updateVersionSchema) });
 export const updateDownloadSchema = z.object({
-  id: z.number(),
+  id: z.union([z.string().min(1), z.number()]),
   kind: z.string(),
   platform: z.string(),
   architecture: z.string(),
