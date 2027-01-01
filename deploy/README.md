@@ -3,8 +3,7 @@
 
 # Deployment
 
-Production stack for the Axolotl cloud ecosystem. Nothing here has been run
-against a live host yet; the compose file and images are the planned topology.
+Production stack for the Axolotl cloud ecosystem.
 
 ## Files
 
@@ -92,6 +91,36 @@ changes without restarting. Health checks probe through the gateway's internal
 `/internal/probe` endpoint so compose service names resolve from the deploy
 host. See `docs/runbooks/production-cutover.md` for the cutover and rollback
 procedure.
+
+## Rainyun deployments
+
+Push to `production` to run the workspace CI, publish the ten application
+images to GHCR with the commit SHA as their tag, and deploy them to Rainyun.
+The release job SSHes into the host using the `production` GitHub environment.
+Restrict that environment to the `production` branch and set:
+
+| Kind     | Name                 | Value                                               |
+| -------- | -------------------- | --------------------------------------------------- |
+| Secret   | `DEPLOY_SSH_KEY`     | Private key for the dedicated deployment account.   |
+| Variable | `DEPLOY_HOST`        | SSH host for Rainyun.                               |
+| Variable | `DEPLOY_PORT`        | SSH port for Rainyun.                               |
+| Variable | `DEPLOY_KNOWN_HOSTS` | Verified OpenSSH host key line, including the port. |
+
+Install `scripts/rainyun-production.sh` as `/usr/local/sbin/axl-cloud-deploy`,
+owned by `root` and mode `0755`. Give the dedicated `axl-cloud-deploy` user
+only `NOPASSWD: /usr/local/sbin/axl-cloud-deploy ""` access and preserve
+`SSH_ORIGINAL_COMMAND` for that command in sudoers. Its public key must use
+the authorized-key options `restrict,command="/usr/bin/sudo -n /usr/local/sbin/axl-cloud-deploy"`.
+The `check` SSH command verifies that the endpoint is installed.
+
+The host uses its existing runtime environment file, OpenResty Compose overlay
+and live routing directory. It deploys by image digest after checking the image
+revision and the branch tip. Deployment state lives under
+`/var/lib/axl-cloud-deploy`. Failed startups or readiness checks restore the
+previous application images and Compose configuration. Postgres, named data
+volumes, OpenResty and the observability containers continue running during an
+application deployment. Database migrations still need to be compatible with the
+previous application versions because the rollback restores containers only.
 
 ## Cloudflare and trusted proxies
 
