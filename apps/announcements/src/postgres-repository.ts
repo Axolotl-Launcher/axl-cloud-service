@@ -8,12 +8,10 @@ import type {
   AuditEntry,
   Placement,
   Priority,
-  Source,
   StoredStatus,
   Targeting,
   Translation,
 } from "./model.ts";
-import { planOxynoteUpdate } from "./oxynote-change.ts";
 import {
   applyAdminListQuery,
   type AdminListQuery,
@@ -23,8 +21,6 @@ import {
   type DeleteResult,
   type MutationOptions,
   type PublishResult,
-  type SaveOxynoteInput,
-  type SaveOxynoteResult,
   type UpdateAnnouncementInput,
   type UpdateResult,
   type WithdrawResult,
@@ -57,8 +53,6 @@ interface AnnouncementRow {
   starts_at: Date | string | null;
   ends_at: Date | string | null;
   published_at: Date | string | null;
-  source: string;
-  source_ref: string | null;
   created_at: Date | string;
   updated_at: Date | string;
   translations: unknown;
@@ -88,8 +82,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const ANNOUNCEMENT_COLUMNS = `
   a.id, a.status, a.revision, a.notify_revision, a.placements, a.priority, a.type,
-  a.default_lang, a.targeting, a.starts_at, a.ends_at, a.published_at, a.source,
-  a.source_ref, a.created_at, a.updated_at
+  a.default_lang, a.targeting, a.starts_at, a.ends_at, a.published_at,
+  a.created_at, a.updated_at
 `;
 
 function translationsSubquery(alias: string): string {
@@ -179,8 +173,6 @@ function mapRow(row: AnnouncementRow): AnnouncementRecord {
     starts_at: toNullableIso(row.starts_at),
     ends_at: toNullableIso(row.ends_at),
     published_at: toNullableIso(row.published_at),
-    source: row.source as Source,
-    source_ref: row.source_ref,
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
     translations,
@@ -302,7 +294,7 @@ export class PostgresRepository implements AnnouncementRepository {
       const inserted = await tx<{ id: string }[]>`
         INSERT INTO announcements.announcements (
           status, revision, notify_revision, placements, priority, type, default_lang,
-          targeting, starts_at, ends_at, published_at, source, source_ref, created_at, updated_at
+          targeting, starts_at, ends_at, published_at, created_at, updated_at
         ) VALUES (
           'draft',
           1,
@@ -315,8 +307,6 @@ export class PostgresRepository implements AnnouncementRepository {
           ${input.starts_at === null ? null : new Date(input.starts_at)},
           ${input.ends_at === null ? null : new Date(input.ends_at)},
           NULL,
-          ${input.source ?? "native"},
-          ${input.source_ref ?? null},
           ${new Date(input.now)},
           ${new Date(input.now)}
         )
@@ -510,134 +500,6 @@ export class PostgresRepository implements AnnouncementRepository {
       return { kind: "ok", announcement: updated, before: current };
     });
     return result as WithdrawResult;
-  }
-
-  private async loadBySourceRefForUpdate(
-    tx: PgTx,
-    sourceRef: string,
-  ): Promise<AnnouncementRecord | null> {
-    const query = `SELECT ${ANNOUNCEMENT_COLUMNS} FROM announcements.announcements a WHERE a.source_ref = $1 FOR UPDATE`;
-    const rows = await tx.unsafe<AnnouncementRow[]>(query, [sourceRef]);
-    const row = rows[0];
-    if (row === undefined) return null;
-    const translations = await tx<TranslationRow[]>`
-      SELECT t.lang, t.title, t.summary, t.content_markdown, t.action_label, t.action_url
-      FROM announcements.announcement_translations t
-      WHERE t.announcement_id = ${row.id}::uuid
-      ORDER BY t.lang
-    `;
-    return mapRow({ ...row, translations });
-  }
-
-  async findBySourceRef(sourceRef: string): Promise<AnnouncementRecord | null> {
-    if (sourceRef === "") return null;
-    const query = `${this.selectAnnouncementSql()} WHERE a.source_ref = $1`;
-    const rows = await this.sql.unsafe<AnnouncementRow[]>(query, [sourceRef]);
-    const row = rows[0];
-    return row === undefined ? null : mapRow(row);
-  }
-
-  async listBySource(source: Source): Promise<AnnouncementRecord[]> {
-    const query = `${this.selectAnnouncementSql()} WHERE a.source = $1 ORDER BY a.created_at DESC, a.id DESC`;
-    const rows = await this.sql.unsafe<AnnouncementRow[]>(query, [source]);
-    return rows.map(mapRow);
-  }
-
-  async saveOxynote(input: SaveOxynoteInput): Promise<SaveOxynoteResult> {
-    const result = await this.sql.begin(async (tx): Promise<SaveOxynoteResult> => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${input.source_ref})::bigint)`;
-      const existing = await this.loadBySourceRefForUpdate(tx, input.source_ref);
-      const nowDate = new Date(input.now);
-
-      if (existing === null) {
-        const inserted = await tx<{ id: string }[]>`
-          INSERT INTO announcements.announcements (
-            status, revision, notify_revision, placements, priority, type, default_lang,
-            targeting, starts_at, ends_at, published_at, source, source_ref, created_at, updated_at
-          ) VALUES (
-            'published',
-            1,
-            1,
-            ${tx.json(toPgJson(input.placements))}::jsonb,
-            ${input.priority},
-            ${input.type},
-            ${input.default_lang},
-            ${tx.json(toPgJson(input.targeting))}::jsonb,
-            ${input.starts_at === null ? null : new Date(input.starts_at)},
-            ${input.ends_at === null ? null : new Date(input.ends_at)},
-            ${nowDate},
-            'oxynote',
-            ${input.source_ref},
-            ${nowDate},
-            ${nowDate}
-          )
-          RETURNING id
-        `;
-        const row = inserted[0];
-        if (row === undefined) throw new Error("oxynote announcement insert returned no row");
-        const id = row.id;
-        for (const translation of input.translations) {
-          await this.insertTranslation(tx, id, translation);
-        }
-        const created = await this.loadById(tx, id);
-        if (created === null) throw new Error("created oxynote announcement could not be loaded");
-        await this.insertAudit(tx, {
-          announcement_id: id,
-          action: "create",
-          actor: input.actor,
-          before: null,
-          after: created,
-          request_id: input.request_id,
-          created_at: input.now,
-        });
-        return { kind: "created", announcement: created };
-      }
-
-      if (existing.source !== "oxynote") {
-        throw new Error("source_ref is owned by a non-oxynote announcement");
-      }
-      const plan = planOxynoteUpdate(existing, input, input.now);
-      if (!plan.changed || plan.next === null) {
-        return { kind: "unchanged", announcement: existing };
-      }
-      const next = plan.next;
-      await tx`
-        UPDATE announcements.announcements SET
-          status = 'published',
-          revision = ${next.revision},
-          notify_revision = ${next.notify_revision},
-          placements = ${tx.json(toPgJson(next.placements))}::jsonb,
-          priority = ${next.priority},
-          type = ${next.type},
-          default_lang = ${next.default_lang},
-          targeting = ${tx.json(toPgJson(next.targeting))}::jsonb,
-          starts_at = ${next.starts_at === null ? null : new Date(next.starts_at)},
-          ends_at = ${next.ends_at === null ? null : new Date(next.ends_at)},
-          published_at = ${next.published_at === null ? null : new Date(next.published_at)},
-          updated_at = ${nowDate}
-        WHERE id = ${existing.id}::uuid
-      `;
-      await tx`
-        DELETE FROM announcements.announcement_translations
-        WHERE announcement_id = ${existing.id}::uuid
-      `;
-      for (const translation of next.translations) {
-        await this.insertTranslation(tx, existing.id, translation);
-      }
-      const updated = await this.loadById(tx, existing.id);
-      if (updated === null) throw new Error("updated oxynote announcement could not be loaded");
-      await this.insertAudit(tx, {
-        announcement_id: existing.id,
-        action: "update",
-        actor: input.actor,
-        before: existing,
-        after: updated,
-        request_id: input.request_id,
-        created_at: input.now,
-      });
-      return { kind: "updated", announcement: updated, before: existing };
-    });
-    return result as SaveOxynoteResult;
   }
 
   async listAudit(announcementId?: string): Promise<AuditEntry[]> {

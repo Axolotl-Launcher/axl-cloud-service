@@ -43,10 +43,6 @@ export const ANNOUNCEMENT_STATUSES = [
 ] as const;
 export type AnnouncementStatus = (typeof ANNOUNCEMENT_STATUSES)[number];
 
-/** Origin of an announcement record. */
-export const SOURCES = ["native", "oxynote"] as const;
-export type Source = (typeof SOURCES)[number];
-
 /** Client-context selectors. Omitted selectors match every client. */
 export interface Targeting {
   all?: boolean;
@@ -81,8 +77,6 @@ export interface AnnouncementRecord {
   starts_at: string | null;
   ends_at: string | null;
   published_at: string | null;
-  source: Source;
-  source_ref: string | null;
   created_at: string;
   updated_at: string;
   translations: Translation[];

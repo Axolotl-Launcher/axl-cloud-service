@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: axl-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+
+  - name: Loki
+    uid: axl-loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false

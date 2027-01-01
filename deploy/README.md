@@ -17,9 +17,8 @@ against a live host yet; the compose file and images are the planned topology.
 - `postgres/init/010-create-roles.sh` — creates one least-privilege role and
   schema per service on first database initialization.
 - `.env.example` — required secrets and tunables; copy to `deploy/.env`.
-- `observability/` — Prometheus scrape config, Loki + Grafana Alloy overlay
-  feeding Oxynote dashboards.
-- `oxynote/README.md` — how the Oxynote middle platform is attached.
+- `observability/` — Prometheus + Loki + Grafana Alloy + Grafana overlay with
+  provisioned data sources and the starter `Axolotl Cloud Overview` dashboard.
 
 ## Topology
 
@@ -37,13 +36,18 @@ Cloudflare (orange cloud: update./dist./api.axlmc.org)
                      ├── analytics     :8087
                      └── (news-pipeline :8088 runs independently)
       Postgres 18 (database axl_cloud, schema + role per service)
-      Oxynote (separate compose project, internal only, own database + S3)
-      Prometheus + Loki + Alloy (optional overlay, internal only)
+      Prometheus + Loki + Alloy + Grafana (optional overlay, internal only)
 ```
 
 All services expose `/metrics` only on their internal listener (`:9090`–`:9097`);
 Prometheus scrapes those targets. Logs are JSON lines on stdout and are shipped
-to Loki by Alloy.
+to Loki by Alloy; Grafana reads both data sources.
+
+Announcement authoring lives in **AxoAdmin** (`admin.axlmc.org`, separate
+repository): its server-side routes call this stack's announcements admin API
+with a service bearer token, the operator's Access session identity and
+`If-Match` revisions; its public legacy route proxies to the announcements
+service. There is no wiki/middle-platform service in this stack.
 
 ## First run
 
@@ -94,7 +98,7 @@ access is not granted; services talk over internal HTTP with
 
 ## Backups
 
-- Nightly `pg_dump` of `axl_cloud` (plus the separate Oxynote database).
+- Nightly `pg_dump` of `axl_cloud`.
 - `distdata` can be re-staged from GitHub releases; keep the manifest rows
   (database) for 302 fallback behaviour.
 
@@ -105,5 +109,14 @@ docker compose -f deploy/compose.yaml -f deploy/observability/compose.yaml up -d
 ```
 
 Prometheus scrapes the internal metrics listeners; Alloy tails container logs
-into Loki. Point Oxynote data sources at `http://prometheus:9090` and
-`http://loki:3100`.
+into Loki. Grafana is provisioned with both data sources (`Prometheus`,
+`Loki`) and the starter dashboard `Axolotl Cloud Overview` (gateway request
+rate by route class, 5xx/429 ratios, duration p95, service scrape targets and
+container logs).
+
+- UI: `http://127.0.0.1:${GRAFANA_PORT:-3000}` (loopback-bound by default;
+  reach it through an SSH tunnel or Cloudflare Access/Tunnel in production).
+- Login: `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `deploy/.env`
+  (sign-up and anonymous access are disabled).
+- Dashboards live in `observability/grafana/dashboards/` and are provisioned
+  read-only from `observability/grafana/provisioning/`.

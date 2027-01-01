@@ -5,6 +5,8 @@
 
 > 本文是围绕 Project-Sundial 的官方云生态规划归档，供实现者与子代理共享上下文。
 > 复选框不代表进度；进度见文末「实施记录」。
+>
+> **2027-01-01 变更**：用户决定**移除 Oxynote 中台**（过重）。公告编辑/审批改为沿用 AxoAdmin 公告页并扩展其表单暴露 placements、多语言、定向、`notify_on_edit` 等字段；运维文档/复盘不保留；观测看板改用 Grafana；MCP、AI 助手、变量、数据源查询、hook 提醒全部摒弃。本文件中关于 Oxynote 中台的内容仅作历史记录，当前架构以 `docs/adr/0002-drop-oxynote-axoadmin-grafana.md` 与下方实施记录为准。
 
 ## 0. 背景与已确认决策
 
@@ -243,6 +245,7 @@ axl-cloud-service/
 - 2027-01-01：Docker 就绪后启用真实 Postgres 18 集成测试，修复暴露的问题：Go 各服务 goose 版本表按 schema 隔离（`<schema>.goose_db_version`）并预建 schema；`security` 的 `references` 保留字列改为 `reference_urls`；`news` advisory lock key 去除 NUL 字节、可空字段改用显式 NULL 参数；`announcements` Postgres 仓库 JSONB 参数改用 `tx.json(...)` 避免双重编码。6 个 Go 服务 + announcements 的 Postgres 集成测试全部通过；CI 增加 Postgres 18 service 并在 `TEST_DATABASE_URL` 下运行测试。
 - 2027-01-01：完成 Oxynote 中台接入：启动开发实例（`oxynote-dev`，端口 8080，复用 `oxynote_data` 卷，`OXYNOTE_PUBLIC_URL=http://localhost:8080` 启用 MCP，默认账密）；实测 MCP OAuth（native 动态客户端 + PKCE + 同意 + token）与 `list_documents`/`get_document`；`announcements` 新增 Oxynote 同步 worker（MCP SSE 客户端、XML→Markdown、`<pre language="axl-announcement">` 元数据、默认分支=审批发布、创建/更新/撤回、通知修订语义、内部触发/状态端点与 CLI）；`docs/oxynote.md` 记录完整约定。
 - 2027-01-01：Docker 部署验证：修复 `deploy/compose.yaml` 的 Postgres 18 数据卷挂载路径（`/var/lib/postgresql`）；因 Docker Hub 基础镜像拉取极慢，使用本机交叉编译的 Linux Go 二进制 + 本地 `alpine` 构建本地镜像，配合 compose 覆盖文件跑通容器栈（Postgres 18 分角色初始化脚本、各服务独立 schema 与 `<schema>.goose_db_version`、网关经容器网络访问各服务、announcements 进程连容器内 Postgres 并完成 Oxynote 同步状态检查），25 项 compose 冒烟断言全部通过；`axl-cloud` 栈已清理，`oxynote-dev` 开发实例保留运行。
+- 2027-01-01：按用户决定移除 Oxynote：删除 announcements 的 Oxynote 同步 worker/MCP 客户端/XML 转换/CLI/`/internal/oxynote/*`/配置/测试，移除 `announcements` 迁移中的 `source`/`source_ref`；删除 `docs/oxynote.md`、`deploy/oxynote/`、`OXYNOTE_*` 环境变量与 `oxynote-dev` 容器/卷/镜像；新增 ADR 0002。观测 overlay 新增 Grafana（provisioned Prometheus/Loki 数据源 + `Axolotl Cloud Overview` 起始看板，loopback 端口 + 管理员口令）；AxoAdmin 仓库改造公告页：后端从 Supabase 切到 announcements 管理 API，并扩展表单暴露 placements、多语言、版本区间/平台/包型定向、`notify_on_edit`。
 - 待办/下一步：OIDC/Access JWT 角色映射替代静态令牌、把新增的管理/内部端点补进契约、生产环境用正常镜像仓库完成 `deploy/Dockerfile.*` 全量构建验证、生产切换演练（Cloudflare/DNS/备份/告警/下线旧服务）。
 
 ### 交付现状（供后续子代理定位）

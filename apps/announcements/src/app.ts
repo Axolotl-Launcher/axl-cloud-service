@@ -48,12 +48,6 @@ import {
   type ClientTargetContext,
 } from "./targeting.ts";
 import {
-  DisabledOxynoteSyncController,
-  OxynoteSyncDisabledError,
-  OxynoteSyncInProgressError,
-  type OxynoteSyncController,
-} from "./oxynote-sync.ts";
-import {
   VERSION_MAX_LENGTH,
   extractOperator,
   isValidLanguageTag,
@@ -77,7 +71,6 @@ export interface CreateAppDependencies {
   version?: string | undefined;
   openapi?: OpenApiOptions | undefined;
   requestTimeoutMs?: number | undefined;
-  oxynoteSync?: OxynoteSyncController | undefined;
 }
 
 const IF_MATCH_RE = /^(?:W\/)?(?:"([0-9]+)"|([0-9]+))$/i;
@@ -254,7 +247,6 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
   const now = deps.now ?? (() => new Date());
   const version = deps.version ?? DEFAULT_SERVICE_VERSION;
   const logger = deps.logger ?? createLogger({ service: "announcements", level: "info" });
-  const oxynoteSync = deps.oxynoteSync ?? new DisabledOxynoteSyncController();
 
   const serviceOptions: CreateServiceOptions = {
     name: "announcements",
@@ -531,8 +523,6 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
       starts_at: value.starts_at,
       ends_at: value.ends_at,
       translations: value.translations,
-      source: "native",
-      source_ref: null,
     });
     set.status = 201;
     setAdminHeaders(set.headers, record);
@@ -669,42 +659,6 @@ export function createApp(deps: CreateAppDependencies): ServiceInstance {
       throw notFound("Announcement not found");
     },
   );
-
-  app.get("/internal/oxynote/status", ({ request, set }) => {
-    assertAdmin(request);
-    set.headers["Cache-Control"] = "no-store";
-    return oxynoteSync.status();
-  });
-
-  app.post("/internal/oxynote/sync", async ({ request, set }) => {
-    assertAdmin(request);
-    if (!oxynoteSync.status().enabled) {
-      throw new ApiError(503, "oxynote_sync_disabled", "Oxynote sync is not configured");
-    }
-    try {
-      const summary = await oxynoteSync.run();
-      set.headers["Cache-Control"] = "no-store";
-      return summary;
-    } catch (error) {
-      if (
-        error instanceof OxynoteSyncInProgressError ||
-        (error instanceof Error &&
-          "code" in error &&
-          (error as { code?: unknown }).code === "sync_in_progress")
-      ) {
-        throw new ApiError(409, "sync_in_progress", "An Oxynote sync run is already in progress");
-      }
-      if (
-        error instanceof OxynoteSyncDisabledError ||
-        (error instanceof Error &&
-          "code" in error &&
-          (error as { code?: unknown }).code === "oxynote_sync_disabled")
-      ) {
-        throw new ApiError(503, "oxynote_sync_disabled", "Oxynote sync is not configured");
-      }
-      throw error;
-    }
-  });
 
   return app;
 }

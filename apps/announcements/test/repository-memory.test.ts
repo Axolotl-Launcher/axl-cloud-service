@@ -59,7 +59,6 @@ describe("MemoryRepository", () => {
     expect(created.revision).toBe(1);
     expect(created.notify_revision).toBe(1);
     expect(created.published_at).toBeNull();
-    expect(created.source).toBe("native");
     expect(created.created_at).toBe(T0);
     expect(created.updated_at).toBe(T0);
     expect(created.translations).toHaveLength(1);
@@ -85,17 +84,6 @@ describe("MemoryRepository", () => {
     if (loaded !== null) loaded.targeting.all = false;
     const again = await repo.get(created.id);
     expect(again?.targeting).toEqual({ all: true });
-  });
-
-  test("enforces unique non-null source_ref", async () => {
-    const repo = makeRepo();
-    await repo.create(makeCreateInput({ source: "oxynote", source_ref: "doc-1" }));
-    await expect(
-      repo.create(makeCreateInput({ source: "oxynote", source_ref: "doc-1" })),
-    ).rejects.toThrow("source_ref");
-    await expect(
-      repo.create(makeCreateInput({ source: "oxynote", source_ref: null })),
-    ).resolves.toBeDefined();
   });
 
   test("update bumps revision always and notify_revision only on published notify_on_edit", async () => {
@@ -384,151 +372,6 @@ describe("MemoryRepository", () => {
     expect(active.items.map((item) => item.id)).toEqual([third.id, second.id, first.id]);
     const draft = await repo.list({ limit: 10, status: "draft", now: T0 });
     expect(draft.items).toEqual([]);
-  });
-
-  test("findBySourceRef, listBySource and saveOxynote manage oxynote records", async () => {
-    const repo = makeRepo();
-    const desired = {
-      placements: ["banner"] as const,
-      priority: "normal" as const,
-      type: null,
-      default_lang: "zh-CN",
-      targeting: { all: true },
-      starts_at: null,
-      ends_at: null,
-      translations: [
-        {
-          lang: "zh-CN",
-          title: "Oxynote",
-          summary: null,
-          content_markdown: "Body",
-          action_label: null,
-          action_url: null,
-        },
-      ],
-    };
-    const native = await repo.create(makeCreateInput({ source_ref: "native-ref" }));
-    expect(await repo.findBySourceRef("native-ref")).toEqual(native);
-    expect(await repo.findBySourceRef("oxynote:missing")).toBeNull();
-    expect(await repo.listBySource("native")).toHaveLength(1);
-    expect(await repo.listBySource("oxynote")).toEqual([]);
-
-    const created = await repo.saveOxynote({
-      source_ref: "oxynote:hello",
-      actor: "oxynote-sync",
-      request_id: "req-sync-1",
-      now: T0,
-      notifyOnEdit: false,
-      ...desired,
-      placements: [...desired.placements],
-      translations: desired.translations.map((translation) => ({ ...translation })),
-    });
-    expect(created.kind).toBe("created");
-    expect(created.announcement.status).toBe("published");
-    expect(created.announcement.published_at).toBe(T0);
-    expect(created.announcement.source).toBe("oxynote");
-    expect(created.announcement.source_ref).toBe("oxynote:hello");
-    expect((await repo.findBySourceRef("oxynote:hello"))?.id).toBe(created.announcement.id);
-    expect((await repo.listBySource("oxynote")).map((record) => record.id)).toEqual([
-      created.announcement.id,
-    ]);
-
-    await expect(
-      repo.saveOxynote({
-        source_ref: "native-ref",
-        actor: "oxynote-sync",
-        request_id: null,
-        now: T1,
-        notifyOnEdit: false,
-        ...desired,
-        placements: [...desired.placements],
-        translations: desired.translations.map((translation) => ({ ...translation })),
-      }),
-    ).rejects.toThrow("non-oxynote");
-
-    const unchanged = await repo.saveOxynote({
-      source_ref: "oxynote:hello",
-      actor: "oxynote-sync",
-      request_id: "req-sync-2",
-      now: T1,
-      notifyOnEdit: true,
-      ...desired,
-      placements: [...desired.placements],
-      translations: desired.translations.map((translation) => ({ ...translation })),
-    });
-    expect(unchanged.kind).toBe("unchanged");
-
-    const bodyEdit = await repo.saveOxynote({
-      source_ref: "oxynote:hello",
-      actor: "oxynote-sync",
-      request_id: "req-sync-3",
-      now: T1,
-      notifyOnEdit: false,
-      ...desired,
-      placements: [...desired.placements],
-      translations: desired.translations.map((translation) => ({
-        ...translation,
-        content_markdown: "Body 2",
-      })),
-    });
-    expect(bodyEdit.kind).toBe("updated");
-    if (bodyEdit.kind === "updated") {
-      expect(bodyEdit.announcement.revision).toBe(2);
-      expect(bodyEdit.announcement.notify_revision).toBe(1);
-      expect(bodyEdit.before.revision).toBe(1);
-    }
-
-    const materialEdit = await repo.saveOxynote({
-      source_ref: "oxynote:hello",
-      actor: "oxynote-sync",
-      request_id: "req-sync-4",
-      now: T2,
-      notifyOnEdit: false,
-      ...desired,
-      placements: [...desired.placements],
-      priority: "high",
-      translations: desired.translations.map((translation) => ({
-        ...translation,
-        content_markdown: "Body 2",
-      })),
-    });
-    expect(materialEdit.kind).toBe("updated");
-    if (materialEdit.kind === "updated") {
-      expect(materialEdit.announcement.revision).toBe(3);
-      expect(materialEdit.announcement.notify_revision).toBe(2);
-    }
-
-    const withdrawn = await repo.withdraw(created.announcement.id, {
-      actor: "oxynote-sync",
-      request_id: "req-sync-5",
-      now: T2,
-    });
-    expect(withdrawn.kind).toBe("ok");
-    const republished = await repo.saveOxynote({
-      source_ref: "oxynote:hello",
-      actor: "oxynote-sync",
-      request_id: "req-sync-6",
-      now: T2,
-      notifyOnEdit: false,
-      ...desired,
-      placements: [...desired.placements],
-      priority: "high",
-      translations: desired.translations.map((translation) => ({
-        ...translation,
-        content_markdown: "Body 2",
-      })),
-    });
-    expect(republished.kind).toBe("updated");
-    if (republished.kind === "updated") {
-      expect(republished.announcement.status).toBe("published");
-      expect(republished.announcement.revision).toBe(5);
-      expect(republished.announcement.published_at).toBe(T0);
-    }
-
-    const auditActions = (await repo.listAudit(created.announcement.id)).map(
-      (entry) => entry.action,
-    );
-    expect(auditActions).toEqual(["create", "update", "update", "withdraw", "update"]);
   });
 
   test("decodeAdminCursor rejects malformed cursors", () => {

@@ -3,7 +3,7 @@
 
 # ADR 0001: Monorepo, toolchain, license and service split
 
-- Status: accepted
+- Status: accepted (decision 6 on Oxynote is superseded by ADR 0002)
 - Date: 2026-12-31
 
 ## Context

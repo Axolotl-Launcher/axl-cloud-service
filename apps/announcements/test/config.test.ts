@@ -2,15 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, test } from "bun:test";
-import {
-  DEFAULT_HOST,
-  DEFAULT_OXYNOTE_ANNOUNCEMENT_TAG,
-  DEFAULT_OXYNOTE_SYNC_INTERVAL_SECONDS,
-  DEFAULT_OXYNOTE_SYNC_TIMEOUT_MS,
-  DEFAULT_PORT,
-  DEFAULT_SERVICE_VERSION,
-  loadConfig,
-} from "../src/config.ts";
+import { DEFAULT_HOST, DEFAULT_PORT, DEFAULT_SERVICE_VERSION, loadConfig } from "../src/config.ts";
 
 describe("loadConfig", () => {
   test("uses defaults for an empty environment", () => {
@@ -22,79 +14,6 @@ describe("loadConfig", () => {
     expect(config.databaseUrl).toBeUndefined();
     expect(config.adminToken).toBeUndefined();
     expect(config.updatesInternalUrl).toBeUndefined();
-    expect(config.oxynoteMcpUrl).toBeUndefined();
-    expect(config.oxynoteMcpToken).toBeUndefined();
-    expect(config.oxynoteAnnouncementTag).toBe(DEFAULT_OXYNOTE_ANNOUNCEMENT_TAG);
-    expect(config.oxynoteSyncIntervalSeconds).toBe(DEFAULT_OXYNOTE_SYNC_INTERVAL_SECONDS);
-    expect(config.oxynoteSyncTimeoutMs).toBe(DEFAULT_OXYNOTE_SYNC_TIMEOUT_MS);
-    expect(config.oxynoteSyncOnStart).toBe(true);
-  });
-
-  test("reads Oxynote configuration and parses durations", () => {
-    const config = loadConfig({
-      OXYNOTE_MCP_URL: "http://127.0.0.1:8080/core/api/mcp",
-      OXYNOTE_MCP_TOKEN: "token",
-      OXYNOTE_ANNOUNCEMENT_TAG: "  announcements  ",
-      OXYNOTE_SYNC_INTERVAL: "2m",
-      OXYNOTE_SYNC_TIMEOUT: "1500ms",
-      OXYNOTE_SYNC_ON_START: "false",
-    });
-    expect(config.oxynoteMcpUrl).toBe("http://127.0.0.1:8080/core/api/mcp");
-    expect(config.oxynoteMcpToken).toBe("token");
-    expect(config.oxynoteAnnouncementTag).toBe("announcements");
-    expect(config.oxynoteSyncIntervalSeconds).toBe(120);
-    expect(config.oxynoteSyncTimeoutMs).toBe(1500);
-    expect(config.oxynoteSyncOnStart).toBe(false);
-
-    const durationCases: Array<[string, number]> = [
-      ["0", 0],
-      ["30", 30],
-      ["45s", 45],
-      ["1m", 60],
-      ["2h", 7200],
-    ];
-    for (const [raw, expected] of durationCases) {
-      expect(loadConfig({ OXYNOTE_SYNC_INTERVAL: raw }).oxynoteSyncIntervalSeconds).toBe(expected);
-    }
-    const timeoutCases: Array<[string, number]> = [
-      ["5s", 5000],
-      ["500ms", 500],
-      ["30", 30000],
-      ["2m", 120000],
-    ];
-    for (const [raw, expected] of timeoutCases) {
-      expect(loadConfig({ OXYNOTE_SYNC_TIMEOUT: raw }).oxynoteSyncTimeoutMs).toBe(expected);
-    }
-  });
-
-  test("requires OXYNOTE_MCP_TOKEN when OXYNOTE_MCP_URL is set", () => {
-    expect(() => loadConfig({ OXYNOTE_MCP_URL: "http://127.0.0.1:8080/core/api/mcp" })).toThrow(
-      "OXYNOTE_MCP_TOKEN",
-    );
-    expect(() =>
-      loadConfig({ OXYNOTE_MCP_URL: "ftp://oxynote/core/api/mcp", OXYNOTE_MCP_TOKEN: "token" }),
-    ).toThrow("OXYNOTE_MCP_URL");
-    expect(() =>
-      loadConfig({
-        OXYNOTE_MCP_URL: "http://user:{{PASSWORD_x}}@oxynote/core/api/mcp",
-        OXYNOTE_MCP_TOKEN: "token",
-      }),
-    ).toThrow("credentials");
-  });
-
-  test("rejects invalid Oxynote durations, tags and booleans", () => {
-    expect(() => loadConfig({ OXYNOTE_SYNC_INTERVAL: "-1" })).toThrow("OXYNOTE_SYNC_INTERVAL");
-    expect(() => loadConfig({ OXYNOTE_SYNC_INTERVAL: "1.5s" })).toThrow("OXYNOTE_SYNC_INTERVAL");
-    expect(() => loadConfig({ OXYNOTE_SYNC_INTERVAL: "2d" })).toThrow("OXYNOTE_SYNC_INTERVAL");
-    expect(() => loadConfig({ OXYNOTE_SYNC_TIMEOUT: "0" })).toThrow("OXYNOTE_SYNC_TIMEOUT");
-    expect(() => loadConfig({ OXYNOTE_SYNC_TIMEOUT: "abc" })).toThrow("OXYNOTE_SYNC_TIMEOUT");
-    expect(() => loadConfig({ OXYNOTE_SYNC_ON_START: "maybe" })).toThrow("OXYNOTE_SYNC_ON_START");
-    expect(() => loadConfig({ OXYNOTE_ANNOUNCEMENT_TAG: "   " })).toThrow(
-      "OXYNOTE_ANNOUNCEMENT_TAG",
-    );
-    expect(() => loadConfig({ OXYNOTE_ANNOUNCEMENT_TAG: "x".repeat(129) })).toThrow(
-      "OXYNOTE_ANNOUNCEMENT_TAG",
-    );
   });
 
   test("reads configured values", () => {

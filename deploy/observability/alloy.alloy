@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Collects stdout logs from every container in the axl-cloud compose project
-// and ships them to Loki. Oxynote queries Loki and Prometheus for live charts
-// and logs on its runbook pages.
+// and ships them to Loki, where Grafana queries them.
 
 discovery.docker "containers" {
   host = "unix:///var/run/docker.sock"

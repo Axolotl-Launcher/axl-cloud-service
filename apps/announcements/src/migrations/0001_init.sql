@@ -18,18 +18,12 @@ CREATE TABLE IF NOT EXISTS announcements.announcements (
   starts_at timestamptz NULL,
   ends_at timestamptz NULL,
   published_at timestamptz NULL,
-  source text NOT NULL DEFAULT 'native' CHECK (source IN ('native', 'oxynote')),
-  source_ref text NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT announcements_window_check CHECK (
     starts_at IS NULL OR ends_at IS NULL OR ends_at > starts_at
   )
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS announcements_source_ref_uidx
-  ON announcements.announcements (source_ref)
-  WHERE source_ref IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS announcements_created_at_id_idx
   ON announcements.announcements (created_at DESC, id DESC);

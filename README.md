@@ -4,7 +4,8 @@
 
 - 许可证：[AGPL-3.0-or-later](LICENSE)
 - 语言分工：**Bun + Elysia** 负责控制面（公告、新闻翻译管线），**Go + Echo** 负责数据面（网关、更新、分发、镜像、安全清单、统计、新闻只读分发）。
-- 中台：[Oxynote](https://github.com/oxynote/oxynote) 自托管，用于公告/发布说明审核、runbook 与 Prometheus/Loki 实时看板。
+- 内容编辑：公告由 **AxoAdmin 公告页**（Next.js，服务端代理到本仓 `announcements` 管理 API）编辑与发布。
+- 观测：Prometheus + Loki + Alloy + **Grafana**（`deploy/observability/`）。
 
 ## 仓库结构
 
@@ -24,8 +25,8 @@ packages/
   ts/service-kit/         Elysia 共享基架
   go/servicekit/          Echo 共享基架
   go/contracts/           OpenAPI 生成的 Go 类型
-deploy/                   生产 compose、Dockerfile、Oxynote 覆盖与观测配置
-docs/                     架构、契约、运行手册与规划归档
+deploy/                   生产 compose、Dockerfile 与 Grafana/Prometheus/Loki 观测配置
+docs/                     架构、ADR、契约、兼容说明与规划归档
 scripts/                  仓库检查与契约脚本
 ```
 
