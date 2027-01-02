@@ -97,8 +97,12 @@ procedure.
 
 ## Rainyun deployments
 
-Push to `production` to run the workspace CI, publish the ten application
-images to GHCR with the commit SHA as their tag, and deploy them to Rainyun.
+Push to `production` to run the workspace CI. Changes outside the documentation
+paths also publish ten application images to GHCR by commit SHA and deploy them
+to Rainyun. The gate compares the pushed trees, including multi-commit pushes.
+Keep the image prefix `ghcr.io/axolotl-launcher/axl-cloud-service` in the workflow
+in sync with the installed deploy command across repository renames.
+
 The release job SSHes into the host using the `production` GitHub environment.
 Restrict that environment to the `production` branch and set:
 
@@ -118,12 +122,14 @@ The `check` SSH command verifies that the endpoint is installed.
 
 The host uses its existing runtime environment file, OpenResty Compose overlay
 and live routing directory. It deploys by image digest after checking the image
-revision and the branch tip. Deployment state lives under
-`/var/lib/axl-cloud-deploy`. Failed startups or readiness checks restore the
-previous application images and Compose configuration. Postgres, named data
-volumes, OpenResty and the observability containers continue running during an
-application deployment. Database migrations still need to be compatible with the
-previous application versions because the rollback restores containers only.
+revision and the branch tip. A newer documentation-only descendant can coexist
+with an in-flight deployment of the same application inputs. The inactive read
+slot must pass readiness and request probes before OpenResty changes upstreams.
+The active slot is kept running through the next deployment. Automated rollback
+restores the prior gateway listener and rolls back any control-plane containers
+already replaced. Database migrations must be compatible with both releases.
+See the [operations runbook](../docs/runbooks/rainyun-operations.md#prepare-the-ingress-for-blue-green-deployments)
+for the one-time ingress setup and listener-only rollback.
 
 ## Cloudflare and trusted proxies
 

@@ -5,8 +5,9 @@
 
 ## Production entry points
 
-Public traffic reaches OpenResty on Rainyun. OpenResty forwards to the gateway
-at `127.0.0.1:18088`. The Compose project is `axl-cloud`.
+Public traffic reaches OpenResty on Rainyun. The Compose project is `axl-cloud`.
+OpenResty selects the bootstrap listener on `127.0.0.1:18088`, the blue
+listener on `127.0.0.1:18089`, or the green listener on `127.0.0.1:18090`.
 
 | Host               | Request path                                                        | Destination                                     |
 | ------------------ | ------------------------------------------------------------------- | ----------------------------------------------- |
@@ -45,22 +46,31 @@ basename "$RELEASE"
 production_compose ps
 production_compose config --quiet
 cd "$LIVE"
-node deploy/scripts/route.mjs status
+cat /etc/axl-cloud/active-gateway.conf
+MANAGEMENT=9090
+if [ -f "$RELEASE/gateway-management-port" ]; then
+    MANAGEMENT=$(cat "$RELEASE/gateway-management-port")
+fi
+node deploy/scripts/route.mjs status --gateway "http://127.0.0.1:$MANAGEMENT"
 ```
 
 Run `production_compose config --quiet` when checking the Compose files because
 the expanded configuration includes service credentials. Compare the release
 SHA with the `org.opencontainers.image.revision` label on running application
 containers. Compare the on-disk routing revision with the gateway's loaded
-revision. The management listener is `127.0.0.1:9090`.
+revision. During bootstrap use `127.0.0.1:9090` for routing management.
+After switching, the blue and green management listeners are `19089` and
+`19090`. If an operator moves the ingress manually, use the management port
+corresponding to the listener in `active-gateway.conf`.
 
 ## Release and recover
 
 1. Push the intended signed commit to `production`. The
-   [production workflow](../../.github/workflows/production.yml) runs CI,
-   publishes all ten application images to GHCR, and invokes the Rainyun SSH
-   deploy command with the commit SHA. The server also checks the branch tip
-   before applying a release, so a superseded run can finish without deploying.
+   [production workflow](../../.github/workflows/production.yml) runs CI.
+   A documentation-only diff skips image publication and SSH deployment.
+   For an application release the workflow publishes all ten images to GHCR and
+   sends the SHA to Rainyun. A newer deployment-affecting commit supersedes an
+   in-flight request. A newer documentation-only commit can coexist with it.
 2. In the Actions log, confirm that `Deploy to Rainyun` reports
    `Production is serving <commit SHA>`. Check the host's `current` link and the
    public probes below. An SSH failure belongs to the `production` environment's
@@ -72,16 +82,55 @@ revision. The management listener is `127.0.0.1:9090`.
    but has a functional regression, revert the offending commit on `production`
    and push the revert to run the same checks and deployment path.
 
-The deployment updates application containers in place. Postgres, the named
-volumes, OpenResty and the observability stack are operated separately. Startup
-migrations must remain compatible with the prior application release because
-container rollback leaves database changes in place. The live routing directory
-is shared across releases. If an incident begins with a routing change, inspect
+The deployer starts the inactive gateway and its read services, verifies readiness,
+then reloads OpenResty and checks the release SHA through production TLS. The old
+read slot stays running, and a slot is not reused while old OpenResty workers are
+draining. The update publisher, the assets writer and the remaining singleton
+services are updated after the read cutover. Control-plane requests can still see
+an interruption during their update. Both slots use the same database and live
+routing directory. The read assets mount is protected by a read-only bind and
+the read replica of updates leaves publishing to the singleton worker. Startup
+migrations must remain compatible with the prior release because switching a
+listener leaves database migrations in place. If an incident begins with a routing change, inspect
 `deploy/routing/routing-history.jsonl`, verify the intended profile with
 `route.mjs verify <class> <profile>`, then use `route.mjs set <class> <profile>`
 and confirm the loaded revision. A rollback target needs a verified live
 upstream. See [deployment setup](../../deploy/README.md#rainyun-deployments)
 for the SSH account and environment variables.
+
+### Prepare the ingress for blue-green deployments
+
+1. Reserve loopback ports `18089`, `18090`, `19089`, and `19090`, and confirm
+   the existing `18088` gateway is healthy. Back up the OpenResty vhosts and
+   configuration before editing them.
+2. In the OpenResty HTTP context, install the following named upstream. Create
+   `/etc/axl-cloud/active-gateway.conf` with `server 127.0.0.1:18088;` on its
+   own line. Update the existing `proxy_pass http://127.0.0.1:18088;` directives
+   in the API, admin, update and distribution vhosts to point to
+   `http://axl_cloud_gateway`. Validate the configuration with `nginx -t`, reload
+   it, and verify the existing public paths through the bootstrap gateway.
+
+```nginx
+upstream axl_cloud_gateway {
+    include /etc/axl-cloud/active-gateway.conf;
+}
+```
+
+3. Install the updated root-owned deploy command using
+   [the deployment setup](../../deploy/README.md#rainyun-deployments). Apply the
+   updated Prometheus and Alloy configurations to the monitoring stack. Each
+   gateway slot has a scrape target. Alloy keeps the existing `service`
+   labels and adds the `slot` label for blue and green. An uncreated slot is
+   down until its first release. Keep the existing Postgres and distribution
+   volumes.
+
+For a listener-only emergency rollback, serialize the operation with
+`/var/lib/axl-cloud-deploy/lock`. Read the previous listener from
+`/var/lib/axl-cloud-deploy/current/previous-gateway-port` and confirm it is one of
+the three reserved ports and passes the read probes. Atomically replace the
+`server` line in `active-gateway.conf`, then run `nginx -t` and reload. Restore
+the saved include and reload if verification fails. The `current` release still
+describes the control-plane images after a listener-only rollback.
 
 ## Verify and trace public traffic
 
@@ -125,8 +174,8 @@ certbot.timer`. The renewal deploy hook reloads OpenResty.
 ## Inspect metrics and logs
 
 Grafana listens on `127.0.0.1:13000` and is available through an authorized SSH
-tunnel. Open **Axolotl Cloud Overview**. Prometheus scrapes seven service targets
-every 30 seconds. Loki receives `axl-cloud` container logs from Alloy. The
+tunnel. Open **Axolotl Cloud Overview**. Prometheus scrapes the core services
+and read-slot gateways every 30 seconds. Loki receives `axl-cloud` container logs from Alloy. The
 AxoAdmin workbench shows traffic totals from Analytics and current Prometheus
 scrape health. Compare sources over the same time window.
 

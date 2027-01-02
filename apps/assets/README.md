@@ -57,6 +57,10 @@ traffic.
 | `TRUSTED_PROXY_CIDRS`               | servicekit default (`127.0.0.0/8,::1/128`) | proxies whose forwarding headers are trusted when resolving the client IP                                                                                               |
 | `REQUEST_TIMEOUT`, `MAX_BODY_BYTES` | servicekit defaults                        | global timeout middleware is disabled for assets because `/dist` streams large files; staging applies `ASSETS_DOWNLOAD_TIMEOUT` itself                                  |
 
+`ASSETS_READ_ONLY=true` serves `/dist/*` from a read-only distribution mount.
+Readiness checks the mount without writing to it. Internal publishing routes
+are available on the writer instance.
+
 ## Persistence
 
 Migrations live in `internal/store/migrations` and create `schema assets` with

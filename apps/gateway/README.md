@@ -186,6 +186,11 @@ The resolved client IP uses `servicekit`'s trusted-proxy-aware
 
 ## Blue-green routing file
 
+`GATEWAY_READ_SLOT=blue` or `green` requires `GATEWAY_ROUTING_FILE`.
+It resolves canonical `new` targets for public read routes and AxoAdmin to
+the matching Compose slot. Control routes and explicit operator targets retain
+their configured upstreams.
+
 When `GATEWAY_ROUTING_FILE` is set, the gateway polls the file every
 `GATEWAY_ROUTING_POLL_INTERVAL` and atomically swaps a routing snapshot that
 maps every route class to a named profile URL:

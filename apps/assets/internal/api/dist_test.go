@@ -11,9 +11,30 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/labstack/echo/v5"
 )
 
 const immutableCacheControl = "public, max-age=31536000, immutable"
+
+func TestReadOnlySlotServesRangesWithoutPublishingRoutes(t *testing.T) {
+	e := newTestEnv(t, testOptions{})
+	stageSingle(t, e, "1.0.0", "data.bin", []byte("ready"), nil)
+	reader := echo.New()
+	Register(reader, e.svc, Options{ReadOnly: true, ServiceToken: testServiceToken})
+	request := httptest.NewRequest(http.MethodGet, "/dist/1.0.0/data.bin", nil)
+	request.Header.Set("Range", "bytes=0-1")
+	rec := httptest.NewRecorder()
+	reader.ServeHTTP(rec, request)
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "re" {
+		t.Fatalf("range status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	reader.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/internal/releases/1.0.0/stage", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("publisher route on read-only slot returned %d", rec.Code)
+	}
+}
 
 func stageSingle(t *testing.T, e *testEnv, version, filename string, content []byte, extra map[string]any) {
 	t.Helper()

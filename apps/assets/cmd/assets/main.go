@@ -69,16 +69,21 @@ func run() error {
 		DistRoot:         cfg.DistRoot,
 		MaxArtifactBytes: cfg.MaxArtifactBytes,
 		DownloadTimeout:  cfg.DownloadTimeout,
+		ReadOnly:         cfg.ReadOnly,
 	})
 	if err != nil {
 		return err
 	}
 
+	checkRoot := svc.CheckWritable
+	if cfg.ReadOnly {
+		checkRoot = svc.CheckReadable
+	}
 	server, err := servicekit.New(cfg.Service,
 		servicekit.WithReadinessCheck("store", func(ctx context.Context) error {
 			return st.Ping(ctx)
 		}),
-		servicekit.WithReadinessCheck("dist_root", svc.CheckWritable),
+		servicekit.WithReadinessCheck("dist_root", checkRoot),
 		// Public /dist streams large artifacts and the internal stage
 		// endpoint applies ASSETS_DOWNLOAD_TIMEOUT itself, so the short
 		// global request timeout is disabled.
@@ -91,6 +96,7 @@ func run() error {
 	api.Register(server.Echo, svc, api.Options{
 		ServiceToken:          cfg.InternalServiceToken,
 		CloudflareOnly:        cfg.CloudflareOnly,
+		ReadOnly:              cfg.ReadOnly,
 		AllowRevokedDownloads: cfg.AllowRevokedDownloads,
 		GitHubRepo:            cfg.GitHubRepo,
 		DistServer:            cfg.DistServer,

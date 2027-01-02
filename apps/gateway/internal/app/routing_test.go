@@ -24,6 +24,38 @@ import (
 	"github.com/Axolotl-Launcher/axl-cloud-service/packages/go/servicekit"
 )
 
+func TestReadSlotTargetPreservesControlRoutesAndOperatorTargets(t *testing.T) {
+	gateway := App{cfg: Config{ReadSlot: "blue"}}
+	for _, tc := range []struct {
+		class   routes.RouteClass
+		profile string
+		url     string
+		want    string
+	}{
+		{routes.ClassUpdatesPublic, "new", "http://updates:8082", "http://blue-updates:8082"},
+		{routes.ClassUpdatesAdmin, "new", "http://updates:8082", "http://updates:8082"},
+		{routes.ClassUpdatesWebhook, "new", "http://updates:8082", "http://updates:8082"},
+		{routes.ClassAssetsDownload, "new", "http://assets:8083", "http://blue-assets:8083"},
+		{routes.ClassAdminUI, "new", "http://axoadmin:3000", "http://blue-axoadmin:3000"},
+		{routes.ClassUpdatesPublic, "legacy", "http://updates:8082", "http://updates:8082"},
+		{routes.ClassUpdatesPublic, "new", "https://alternate.example", "https://alternate.example"},
+	} {
+		t.Run(string(tc.class)+"/"+tc.profile+"/"+tc.url, func(t *testing.T) {
+			upstream, _ := routes.ClassUpstream(tc.class)
+			target, err := parseRoutingURL(tc.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := gateway.readSlotTarget(tc.class, routingClassResolution{
+				upstream: upstream, profile: tc.profile, rawURL: tc.url, target: target,
+			})
+			if got.rawURL != tc.want || got.target.String() != tc.want || target.String() != tc.url {
+				t.Fatalf("resolved URL = %s (%s), original = %s; want %s, %s", got.rawURL, got.target, target, tc.want, tc.url)
+			}
+		})
+	}
+}
+
 type syncLogBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer

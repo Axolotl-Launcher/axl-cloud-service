@@ -10,6 +10,12 @@ scrape_configs:
   - job_name: gateway
     static_configs:
       - targets: ["gateway:9090"]
+  - job_name: gateway-blue
+    static_configs:
+      - targets: ["blue-gateway:9090"]
+  - job_name: gateway-green
+    static_configs:
+      - targets: ["green-gateway:9090"]
   - job_name: updates
     static_configs:
       - targets: ["updates:9092"]
