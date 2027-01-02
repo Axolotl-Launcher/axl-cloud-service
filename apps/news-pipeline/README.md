@@ -347,6 +347,9 @@ and never echo values. See `.env.example` in this package.
 | `NEWS_GLOSSARY_PATH`             | bundled `glossary/zh-CN.json`              | Alternative glossary JSON path.                                                                                                                                             |
 | `NEWS_STATE_PATH`                | `./instance/news-pipeline-state.json`      | JSON state file. Set to an empty string to use in-memory state (no persistence across restarts).                                                                            |
 
+Production Compose defaults `NEWS_UPSTREAM_TIMEOUT` to `300s` per request
+to allow long articles to finish translating. Override it in `deploy/.env`.
+
 `NEWS_TRANSLATOR=mock` needs no provider URL/model/key. `NEWS_TRANSLATOR=openai-compatible`
 (including via the default when `NEWS_TRANSLATOR` is unset) fails fast with a
 clear error if `NEWS_TRANSLATOR_BASE_URL` or `NEWS_TRANSLATOR_MODEL` is
