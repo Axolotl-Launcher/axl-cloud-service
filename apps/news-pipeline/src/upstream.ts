@@ -475,10 +475,9 @@ export async function fetchArticlePage(url: string, options: FetchArticleOptions
   if (canonical === undefined) {
     throw new UpstreamError("article_invalid_url", "Article URL is not an allowed Minecraft URL");
   }
-  const headers: Record<string, string> = {
-    Accept: "text/html",
-    "User-Agent": options.userAgent ?? USER_AGENT,
-  };
+  // Minecraft article pages time out with the feed's custom User-Agent.
+  const headers: Record<string, string> = { Accept: "text/html" };
+  if (options.userAgent !== undefined) headers["User-Agent"] = options.userAgent;
   let response: Response;
   try {
     response = await options.fetch(canonical, {

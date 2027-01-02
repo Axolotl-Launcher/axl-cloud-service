@@ -349,6 +349,7 @@ describe("upstream fetchers", () => {
     const call = fake.calls[0];
     expect(call?.url).toBe(url);
     expect(call?.headers["accept"]).toBe("text/html");
+    expect(call?.headers["user-agent"]).toBeUndefined();
 
     await expectUpstreamError(
       fetchArticlePage("https://example.com/en-us/article/story", {
