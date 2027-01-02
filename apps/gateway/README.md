@@ -11,7 +11,7 @@ verify the bearer token/JWT; the gateway only checks that an
 `Authorization: Bearer <token>` header is present. Requests for the AxoAdmin
 hosts (`admin.axlmc.org`, `admin-new.axlmc.org` by default) are routed to the
 `axoadmin` upstream as the `admin.ui` class without a gateway header gate or
-CORS headers: AxoAdmin validates its own Cloudflare Access JWT.
+CORS headers. AxoAdmin validates its own GitHub-backed sessions.
 
 The gateway can also resolve every route class through a hot-reloaded routing
 file (`GATEWAY_ROUTING_FILE`) that maps upstreams to named profiles (`legacy`,

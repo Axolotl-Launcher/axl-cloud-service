@@ -631,6 +631,9 @@ func (a *App) proxy(c *echo.Context, result routes.Result, entry *proxyEntry) er
 		upstream:  result.Upstream,
 		cors:      result.Flags.Has(routes.FlagCORS),
 	}
+	// ReverseProxy appends headers. modifyProxyResponse supplies the single
+	// request ID on success and the error handler sets it on failure.
+	c.Response().Header().Del(servicekit.HeaderRequestID)
 	if state.cors {
 		// The proxied response gets its single CORS header from
 		// modifyProxyResponse; reverse proxies append response headers, so

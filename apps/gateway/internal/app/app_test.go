@@ -186,7 +186,7 @@ func TestProxyForwardingPassthroughAndHeaders(t *testing.T) {
 		t.Errorf("response Content-Type = %q", got)
 	}
 	// Gateway request ID must win over the upstream value and appear once.
-	if values := rec.Header().Values("X-Request-ID"); len(values) != 1 || values[0] != "req-fixed-1" {
+	if values := rec.Result().Header.Values("X-Request-ID"); len(values) != 1 || values[0] != "req-fixed-1" {
 		t.Errorf("response X-Request-ID = %v, want [req-fixed-1]", values)
 	}
 
