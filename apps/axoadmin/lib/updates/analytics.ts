@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { z } from "zod";
 
 export const ANALYTICS_DIMENSIONS = [
@@ -107,6 +110,23 @@ export const analyticsActiveSchema = z.object({
   notes: z.string().optional(),
 });
 export type AnalyticsActive = z.infer<typeof analyticsActiveSchema>;
+
+export const TRAFFIC_INTERVAL_MINUTES = 5;
+export const TRAFFIC_POINTS_PER_HOUR = 60 / TRAFFIC_INTERVAL_MINUTES;
+export const TRAFFIC_POINT_COUNT = 14 * 24 * TRAFFIC_POINTS_PER_HOUR;
+
+export const analyticsTrafficSchema = z.object({
+  points: z
+    .array(
+      z.object({
+        start: z.string().datetime(),
+        distinct_egress_ips: z.number().int().nonnegative(),
+        requests: z.number().int().nonnegative(),
+      }),
+    )
+    .length(TRAFFIC_POINT_COUNT),
+});
+export type AnalyticsTraffic = z.infer<typeof analyticsTrafficSchema>;
 
 export function isAnalyticsDimension(value: string): value is AnalyticsDimension {
   return (ANALYTICS_DIMENSIONS as readonly string[]).includes(value);

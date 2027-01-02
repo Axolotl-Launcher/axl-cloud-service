@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { authFailure, getAdminSession } from "@/lib/auth/access";
 
 const allowed = new Set(["overview", "activity", "distributions", "system"]);
@@ -32,8 +35,6 @@ export async function telemetryRequest(path: string, request: Request) {
     .map((part) => `/${encodeURIComponent(part)}`)
     .join("")}${incoming.search}`;
   const headers = new Headers({ accept: "application/json" });
-  const assertion = request.headers.get("cf-access-jwt-assertion");
-  if (assertion) headers.set("cf-access-jwt-assertion", assertion);
   try {
     const response = await fetch(new URL(upstreamPath, origin), {
       headers,

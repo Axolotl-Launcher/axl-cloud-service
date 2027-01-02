@@ -1,9 +1,13 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 "use client";
 
 import { useState } from "react";
 import type { ZodType } from "zod";
 import { Activity, ArrowDownToLine, Clock3, RefreshCw, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { TrafficChart } from "./traffic-chart";
 import { AdminEmpty, AdminError, TableSkeleton } from "@/components/dashboard/admin-state";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { ToneBadge } from "@/components/dashboard/status-badge";
@@ -34,6 +38,7 @@ import {
   analyticsBreakdownSchema,
   analyticsFailuresSchema,
   analyticsOverviewSchema,
+  analyticsTrafficSchema,
   dimensionLabels,
   dimensionValueLabel,
   formatAverage,
@@ -109,8 +114,10 @@ export default function Analytics() {
   const breakdown = useAnalyticsQuery(breakdownPath, analyticsBreakdownSchema);
   const failures = useAnalyticsQuery(failuresPath, analyticsFailuresSchema);
   const active = useAnalyticsQuery(activePath, analyticsActiveSchema);
+  const traffic = useAnalyticsQuery("/api/admin/analytics/traffic", analyticsTrafficSchema);
 
-  const refreshing = overview.loading || breakdown.loading || failures.loading || active.loading;
+  const refreshing =
+    overview.loading || breakdown.loading || failures.loading || active.loading || traffic.loading;
   const overviewError = overview.loading ? null : overview.error;
   const breakdownError = breakdown.loading ? null : breakdown.error;
   const failuresError = failures.loading ? null : failures.error;
@@ -128,6 +135,7 @@ export default function Analytics() {
     void breakdown.reload();
     void failures.reload();
     void active.reload();
+    void traffic.reload();
   }
 
   function applyFilters(event: React.FormEvent<HTMLFormElement>) {
@@ -153,6 +161,17 @@ export default function Analytics() {
           刷新
         </Button>
       </PageHeader>
+
+      {traffic.error ? (
+        <AdminError
+          message={`访问趋势加载失败：${traffic.error}`}
+          onRetry={() => void traffic.reload()}
+        />
+      ) : traffic.data ? (
+        <TrafficChart points={traffic.data.points} />
+      ) : (
+        <Skeleton className="h-[410px] w-full rounded-2xl" />
+      )}
 
       <Card>
         <CardHeader>

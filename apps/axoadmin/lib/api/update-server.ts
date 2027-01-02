@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { authFailure, getAdminSession, type AdminSession } from "@/lib/auth/access";
 import { passthrough } from "@/lib/api/edge-proxy";
 import { recordAudit } from "@/lib/audit";
@@ -224,7 +227,7 @@ export async function updateServerRequest(path: string, request: Request) {
     if (route.method === "PATCH" && typeof parsed.force_update !== "boolean")
       return payload("invalid_force_update", "force_update 必须是布尔值。", 400);
     reason = typeof parsed.reason === "string" ? parsed.reason.trim().slice(0, 500) : "";
-    // operator 由服务端从 Cloudflare Access 会话取得，不接受客户端传入。
+    // Derive the operator from the authenticated session on the server.
     body = JSON.stringify({
       operator: session.identity.email || session.identity.name || "admin",
       reason,

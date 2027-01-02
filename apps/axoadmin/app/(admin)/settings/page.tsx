@@ -1,4 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { Settings2 } from "lucide-react";
+import { githubOrganization } from "@/lib/auth/access";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 
@@ -14,7 +18,7 @@ export default function Settings() {
           <div>
             <p className="font-medium">平台设置</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              管理员访问由 Cloudflare Access 和 GitHub axolotl-launcher 组织策略保护。
+              仅允许 GitHub 组织 {githubOrganization()} 的有效成员登录。
             </p>
           </div>
         </CardContent>

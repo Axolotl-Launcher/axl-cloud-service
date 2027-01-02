@@ -1,60 +1,113 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { createHash, randomBytes } from "node:crypto";
+import { getAdminDb } from "@/lib/db";
 
 export type AdminSession = {
   identity: { name: string; email: string | null };
   organization: string;
-  logoutUrl: string;
+  expiresAt: number | null;
 };
 
 export class AdminAuthError extends Error {
   constructor(
-    public readonly code: "UNAUTHENTICATED" | "ADMIN_AUTH_UNCONFIGURED",
+    public readonly code:
+      | "UNAUTHENTICATED"
+      | "ADMIN_AUTH_UNCONFIGURED"
+      | "FORBIDDEN"
+      | "AUTH_UNAVAILABLE",
     message: string,
-    public readonly status: 401 | 503,
+    public readonly status: 401 | 403 | 503,
   ) {
     super(message);
   }
 }
 
-export async function getAdminSession(headers: Headers): Promise<AdminSession> {
-  const logoutUrl = process.env.CF_ACCESS_TEAM_DOMAIN
-    ? `https://${process.env.CF_ACCESS_TEAM_DOMAIN}.cloudflareaccess.com/cdn-cgi/access/logout`
-    : "/login";
-  if (process.env.NODE_ENV === "development" && process.env.AXOADMIN_MOCK_AUTH === "true") {
-    return {
-      identity: { name: "本地开发身份", email: "dev@example.com" },
-      organization: "axolotl-launcher",
-      logoutUrl,
-    };
-  }
+export const sessionLifetime = 60 * 60;
+const secure = process.env.NODE_ENV === "production";
+const prefix = secure ? "__Host-axoadmin-" : "axoadmin-";
+export const sessionCookie = prefix + "session";
+export const flowCookie = prefix + "oauth";
+export const cookieOptions = { httpOnly: true, secure, sameSite: "lax", path: "/" } as const;
 
-  const token = headers.get("cf-access-jwt-assertion");
-  const team = process.env.CF_ACCESS_TEAM_DOMAIN;
-  const audience = process.env.CF_ACCESS_AUDIENCE;
-  if (!team || !audience)
-    throw new AdminAuthError("ADMIN_AUTH_UNCONFIGURED", "Cloudflare Access 尚未配置", 503);
-  if (!token) throw new AdminAuthError("UNAUTHENTICATED", "需要通过 Cloudflare Access 登录", 401);
-
-  const issuer = `https://${team}.cloudflareaccess.com`;
+export function publicOrigin() {
+  const value = process.env.AXOADMIN_ORIGIN?.trim();
+  if (!value) return undefined;
   try {
-    const { payload } = await jwtVerify(
-      token,
-      createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`)),
-      { issuer, audience, algorithms: ["RS256"] },
-    );
-    const email = typeof payload.email === "string" ? payload.email : null;
-    const name = typeof payload.name === "string" ? payload.name : (email ?? "GitHub member");
-    return { identity: { name, email }, organization: "axolotl-launcher", logoutUrl };
+    const url = new URL(value);
+    const local = !secure && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return undefined;
+    if (url.href !== url.origin + "/") return undefined;
+    return url.origin;
   } catch {
-    throw new AdminAuthError("UNAUTHENTICATED", "Cloudflare Access 凭证无效或已过期", 401);
+    return undefined;
   }
 }
 
-export function authFailure(error: unknown) {
-  if (error instanceof AdminAuthError)
-    return Response.json({ code: error.code, message: error.message }, { status: error.status });
+export function githubOrganization() {
+  return process.env.AXOADMIN_GITHUB_ORG?.trim() || "Axolotl-Launcher";
+}
+
+export function authDb() {
+  const sql = getAdminDb();
+  if (!sql) throw new AdminAuthError("ADMIN_AUTH_UNCONFIGURED", "登录服务尚未配置", 503);
+  return sql;
+}
+
+export function randomToken() {
+  return randomBytes(32).toString("base64url");
+}
+
+export function tokenHash(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function cookieHash(headers: Headers, name: string) {
+  const cookie = headers
+    .get("cookie")
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(name + "="));
+  const value = cookie?.slice(name.length + 1);
+  return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? tokenHash(value) : null;
+}
+
+export async function getAdminSession(headers: Headers): Promise<AdminSession> {
+  const organization = githubOrganization();
+  if (process.env.NODE_ENV === "development" && process.env.AXOADMIN_MOCK_AUTH === "true") {
+    return {
+      identity: { name: "本地开发身份", email: "dev@example.com" },
+      organization,
+      expiresAt: null,
+    };
+  }
+  const hash = cookieHash(headers, sessionCookie);
+  if (hash) {
+    const sql = authDb();
+    const [session] = await sql<
+      { login: string; expires_at: Date }[]
+    >`SELECT login, expires_at FROM axoadmin.sessions
+       WHERE token_hash = ${hash} AND organization = ${organization} AND expires_at > now()`;
+    if (session) {
+      return {
+        identity: { name: session.login, email: null },
+        organization,
+        expiresAt: session.expires_at.getTime(),
+      };
+    }
+  }
+  throw new AdminAuthError("UNAUTHENTICATED", "请使用 GitHub 登录", 401);
+}
+
+export function authFailure(error: unknown, requestHeaders?: Headers) {
+  const failure =
+    error instanceof AdminAuthError
+      ? error
+      : new AdminAuthError("AUTH_UNAVAILABLE", "登录服务暂时不可用", 503);
+  const requestId = requestHeaders?.get("x-request-id") || crypto.randomUUID();
   return Response.json(
-    { code: "INTERNAL_ERROR", message: "服务暂时不可用，请稍后重试" },
-    { status: 500 },
+    { error: { code: failure.code, message: failure.message, request_id: requestId } },
+    { status: failure.status, headers: { "cache-control": "no-store", "x-request-id": requestId } },
   );
 }

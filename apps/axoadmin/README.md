@@ -1,8 +1,11 @@
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+
 # AxoAdmin
 
 Axolotl unified admin console for Axolotl Launcher / Project-Sundial. Built
-with Next.js, React, Tailwind CSS and shadcn/ui, protected by Cloudflare
-Access, and deployed as a container in the cluster next to the other
+with Next.js, React, Tailwind CSS and shadcn/ui, protected by GitHub OAuth
+and deployed as a container in the cluster next to the other
 `axl-cloud-service` services.
 
 ## Local development
@@ -15,8 +18,9 @@ take effect). Then run:
 pnpm --filter @axl-cloud/axoadmin dev
 ```
 
-Other scripts: `build`, `start`, `lint`, `typecheck`, `check` (`eslint .` and
-`tsc --noEmit`), and `db:migrate`.
+Run `pnpm --filter @axl-cloud/axoadmin check` for ESLint, TypeScript and Bun
+tests. Set `TEST_DATABASE_URL` to a disposable Postgres database to include
+migration and session lifecycle tests. The tests mock GitHub responses.
 
 ## Cluster deployment
 
@@ -35,22 +39,45 @@ Environment variables (see `.env.example` and `deploy/compose.yaml`):
 
 | Variable                                                                                                           | Notes                                                                                                                        |
 | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUDIENCE`                                                                      | Cloudflare Zero Trust team domain (without scheme or `.cloudflareaccess.com`) and Access application audience/tag.           |
+| `AXOADMIN_ORIGIN`                                                                                                  | Canonical browser origin, e.g. `https://admin.axlmc.org`. Local development also accepts HTTP on loopback.                   |
+| `AXOADMIN_GITHUB_CLIENT_ID`, `AXOADMIN_GITHUB_CLIENT_SECRET`                                                       | Server-side GitHub OAuth App credentials. Never expose the secret in client code.                                            |
+| `AXOADMIN_GITHUB_ORG`                                                                                              | GitHub organization whose active members can administer this instance. Defaults to `Axolotl-Launcher`.                       |
 | `AXOADMIN_MOCK_AUTH`                                                                                               | Development only; when `true` with `NODE_ENV=development`, admin APIs use a local mock identity.                             |
-| `ADMIN_DATABASE_URL`                                                                                               | Cluster Postgres connection string for the `axoadmin` schema (audit logs). Required for audit reads/writes.                  |
+| `ADMIN_DATABASE_URL`                                                                                               | Cluster Postgres connection for the `axoadmin` schema. Required for OAuth, session revocation and audit logs.                |
 | `ANNOUNCEMENTS_ORIGIN`, `ANNOUNCEMENTS_ADMIN_TOKEN`                                                                | Announcements service origin and server-side bearer token for `/v1/admin/announcements/*`.                                   |
 | `ANALYTICS_ORIGIN`, `ANALYTICS_ADMIN_TOKEN`                                                                        | Analytics service origin and server-side bearer token for `/v1/admin/analytics/*` reports. Never exposed to the browser.     |
 | `UPDATE_SERVER_ORIGIN`, `UPDATE_SERVER_ADMIN_TOKEN`, `UPDATE_SERVER_DIRECT_ORIGIN`                                 | Updates service origin, admin bearer token and optional direct origin for the legacy `/api/versions*` / `/api/admin/*` APIs. |
 | `SPONSOR_GATEWAY_ORIGIN`, `SPONSOR_GATEWAY_ADMIN_TOKEN`, `SPONSOR_GATEWAY_DIRECT_ORIGIN`, `TELEMETRY_ADMIN_ORIGIN` | External sponsor gateway and telemetry upstreams kept until those features are absorbed into the cluster.                    |
 
-Cloudflare Access must protect the admin pages and `/api/admin/*` with the
-GitHub `axolotl-launcher` organization policy. Only `/api/public/announcements`
-and `/api/health` allow anonymous access; do not open up the admin APIs. The
-in-cluster gateway must preserve the `CF-Access-Jwt-Assertion` header; AxoAdmin
-validates issuer, audience and RS256 signature server-side. Unauthenticated
-requests return 401 and missing deployment configuration or unreachable
-upstreams return 503. The in-app `/login` route is only a compatibility
-redirect to Cloudflare Access.
+## GitHub OAuth setup
+
+1. Register a [GitHub OAuth App](https://github.com/settings/applications/new)
+   for each environment. Use `AXOADMIN_ORIGIN` as the homepage and register
+   `https://admin.axlmc.org/api/auth/github/callback` for production. Use
+   `http://localhost:3000/api/auth/github/callback` for local development.
+2. Set the server variables above, run `db:migrate` and restart the app.
+   The Compose service runs migrations on startup. Keep `AXOADMIN_MOCK_AUTH`
+   disabled when testing real login. If the organization restricts third-party
+   applications, an owner must approve the OAuth App for organization access.
+3. Keep the public host and scheme intact at the reverse proxy. Ensure AxoAdmin
+   can reach `github.com` and `api.github.com` over HTTPS. Open `/announcements`
+   in a private window. It should redirect to `/login` and return to the same
+   page after successful authorization. Sign out and verify `/api/admin/session`
+   returns a JSON 401. Check that `/api/public/announcements` and `/api/health`
+   still work without cookies.
+
+The login form posts to `/api/auth/github`. AxoAdmin consumes a browser-bound,
+single-use state and PKCE verifier within ten minutes. It requests `read:org`
+and checks the current user's active membership at GitHub. The GitHub login is
+the operator name. The app never persists the GitHub token or requests private
+email access. All active members of the configured organization have admin access.
+
+An opaque HttpOnly, SameSite=Lax cookie identifies a one-hour session. Production
+uses a Secure, host-only cookie. The database stores only the session ID hash.
+`POST /api/auth/logout` revokes it. Membership is checked at sign-in. If someone
+leaves the organization, delete their rows from `axoadmin.sessions` by `github_id`
+for immediate revocation, otherwise they expire within an hour. Expired sessions
+are rejected on read and cleaned up on subsequent logins.
 
 ## Audit logs (cluster Postgres)
 
@@ -80,8 +107,8 @@ without throwing so the primary admin mutation still succeeds. The
 ## Analytics proxy and update analytics page
 
 `app/api/admin/analytics/[...path]/route.ts` is a GET-only server-side proxy to
-`${ANALYTICS_ORIGIN}/v1/admin/analytics/<path>`. It requires an Access session,
-whitelists path segments `overview|breakdown|failures|active` and query
+`${ANALYTICS_ORIGIN}/v1/admin/analytics/<path>`. It requires an AxoAdmin session,
+whitelists path segments `overview|breakdown|failures|active|traffic` and query
 parameters `from,to,route_class,dimension`, injects
 `Authorization: Bearer ${ANALYTICS_ADMIN_TOKEN}` server-side, returns
 `Cache-Control: no-store`, times out after 10 seconds, and maps upstream
@@ -94,8 +121,14 @@ summary cards, client-dimension breakdowns (`client_version`, `channel`,
 counts and daily distinct egress IP / request activity. The old Update Server
 `/stats*` endpoints are no longer proxied by `lib/api/update-server.ts`.
 
+The traffic chart uses `/api/admin/analytics/traffic` for all routes over the
+last 14 days of completed five-minute intervals (UTC). It opens on the last
+24 hours. The presets, zoom buttons and draggable timeline change the visible
+range locally without re-aggregating requests or distinct egress IPs. The
+daily filters below the chart still apply only to the existing reports.
+
 The dashboard uses the Analytics overview for request and traffic totals.
-`GET /api/admin/cluster/targets` requires an Access session and reads only job
+`GET /api/admin/cluster/targets` requires an AxoAdmin session and reads only job
 names and scrape health from the configured server-side `PROMETHEUS_ORIGIN`.
 The observability Compose overlay sets it to the internal Prometheus listener.
 

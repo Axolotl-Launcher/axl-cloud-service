@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,7 +41,7 @@ export function useAdminData<T>(path: string, schema: z.ZodType<T>, enabled = tr
 const EMPTY_DATA = "更新服务返回了无法识别的数据格式，请检查契约是否已经变更。";
 
 function describe(status: number) {
-  if (status === 401) return "登录状态无效或已过期，请重新通过 Cloudflare Access 登录。";
+  if (status === 401) return "登录状态已过期，请重新登录。";
   if (status === 403) return "没有执行该操作的权限。";
   if (status === 404) return "更新服务中没有找到对应的版本或资源。";
   if (status === 503) return "更新服务尚未配置或暂时不可用。";

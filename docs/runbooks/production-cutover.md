@@ -13,7 +13,7 @@ current rollback procedure, and the status of retired services.
 - Public hosts all reach Caddy → gateway (`:8080`):
   - `update.axlmc.org`, `dist.axlmc.org`, `api.axlmc.org` — API route classes.
   - `admin.axlmc.org` / `admin-new.axlmc.org` — host class `admin.ui` →
-    `axoadmin:3000` (Cloudflare Access in front; JWT validated by AxoAdmin).
+    `axoadmin:3000` (GitHub OAuth and Postgres sessions).
 - Gateway route classes resolve through `/etc/axl-cloud/routing.json`
   (`deploy/routing/routing.json` on the host, mounted read-only):
   - `profiles[upstream][name] = URL` (`legacy`, `new`, reserved `blue`/`green`
@@ -31,12 +31,11 @@ current rollback procedure, and the status of retired services.
 - Deploy host with Docker + Compose and `deploy/.env` filled from
   `deploy/.env.example` (per-service admin tokens, `INTERNAL_SERVICE_TOKEN`,
   `GITHUB_WEBHOOK_SECRET`, signing keys, `ANALYTICS_IP_HASH_SECRET`,
-  `GRAFANA_ADMIN_PASSWORD`, Cloudflare Access `CF_ACCESS_TEAM_DOMAIN` /
-  `CF_ACCESS_AUDIENCE`, legacy upstream URLs below).
-- Cloudflare: DNS + Access access; TLS Full (strict) or Cloudflare Tunnel;
-  origin firewall only accepts Cloudflare ranges/tunnel. Access application
-  for `admin.axlmc.org` and a temporary one for `admin-new.axlmc.org` with
-  the same team/audience settings.
+  `GRAFANA_ADMIN_PASSWORD`, [AxoAdmin GitHub OAuth settings](../../apps/axoadmin/README.md#github-oauth-setup),
+  legacy upstream URLs below).
+- Cloudflare DNS, TLS Full (strict) or Cloudflare Tunnel and origin firewall
+  rules for proxied hosts. Use a separate OAuth App and matching public origin
+  for the temporary `admin-new.axlmc.org` deployment.
 - **Legacy upstreams reachable by the gateway**: create internal/direct
   origins for the old services so gateway can reach them while the public
   DNS points at the gateway, e.g. `legacy-update.axlmc.org` (or private
@@ -147,7 +146,7 @@ is `route.mjs set <class> legacy` (or the previous profile).
 | 5.3  | `updates.public` → `new`                                                                                          | Golden `/latest` matrix (headers vs query, 204, ETag/304, Vary, Windows x86_64/ARM64 rules), `/api/versions*`, download catalogs (`include_updater`/`include_revoked`)                                                                                                                                                       |
 | 5.4  | `assets.download` → `new`                                                                                         | Golden HEAD/Range/ETag/304/302; Cloudflare-only gate (direct origin 403); revoked version returns 404                                                                                                                                                                                                                        |
 | 5.5  | `updates.admin` + `updates.webhook` → `new`                                                                       | AxoAdmin version/revoke/force-update/delete/audit pages through new updates (legacy `/api/admin/*`); GitHub release webhook (new `/api/webhooks/github` with `X-Hub-Signature-256`, or legacy `/api/webhook/release`) creates pending version, tasks succeed, auto-publish; duplicate delivery ignored; revoke stays offline |
-| 5.6  | AxoAdmin DNS: `admin.axlmc.org` → cluster (test first at `admin-new.axlmc.org`)                                   | Cloudflare Access login, announcements create/edit/publish/withdraw + 409 conflict, updates pages, update analytics page against new analytics API, audit log written to cluster Postgres, sponsors/telemetry proxies still work; old Vercel deployment kept for rollback                                                    |
+| 5.6  | AxoAdmin DNS: `admin.axlmc.org` → cluster (test first at `admin-new.axlmc.org`)                                   | GitHub OAuth login, announcements create/edit/publish/withdraw + 409 conflict, updates pages, update analytics page against new analytics API, audit log written to cluster Postgres, sponsors/telemetry proxies still work; old Vercel deployment kept for rollback                                                         |
 
 Notes:
 

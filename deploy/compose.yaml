@@ -313,10 +313,11 @@ services:
       HOSTNAME: 0.0.0.0
       NEXT_TELEMETRY_DISABLED: "1"
       ADMIN_DATABASE_URL: postgres://axoadmin:${AXL_DB_PASSWORD}@db:5432/axl_cloud?sslmode=disable
-      # Cloudflare Access JWT validation (admin.axlmc.org application).
-      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
-      CF_ACCESS_AUDIENCE: ${CF_ACCESS_AUDIENCE:-}
-      AXOADMIN_MOCK_AUTH: ${AXOADMIN_MOCK_AUTH:-false}
+      # The public origin is also the fixed base of the GitHub callback URL.
+      AXOADMIN_ORIGIN: ${AXOADMIN_ORIGIN:-https://admin.axlmc.org}
+      AXOADMIN_GITHUB_CLIENT_ID: ${AXOADMIN_GITHUB_CLIENT_ID:-}
+      AXOADMIN_GITHUB_CLIENT_SECRET: ${AXOADMIN_GITHUB_CLIENT_SECRET:-}
+      AXOADMIN_GITHUB_ORG: ${AXOADMIN_GITHUB_ORG:-Axolotl-Launcher}
       ANNOUNCEMENTS_ORIGIN: http://announcements:8081
       ANNOUNCEMENTS_ADMIN_TOKEN: ${ANNOUNCEMENTS_ADMIN_TOKEN:?set ANNOUNCEMENTS_ADMIN_TOKEN}
       UPDATE_SERVER_ORIGIN: http://updates:8082

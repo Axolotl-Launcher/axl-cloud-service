@@ -3,7 +3,7 @@
 
 import { authFailure, getAdminSession } from "@/lib/auth/access";
 
-const ALLOWED_SEGMENTS = new Set(["overview", "breakdown", "failures", "active"]);
+const ALLOWED_SEGMENTS = new Set(["overview", "breakdown", "failures", "active", "traffic"]);
 const ALLOWED_QUERY = ["from", "to", "route_class", "dimension"] as const;
 const TIMEOUT_MS = 10_000;
 

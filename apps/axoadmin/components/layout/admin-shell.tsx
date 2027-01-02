@@ -1,7 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 "use client";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 import {
   Activity,
   ChartNoAxesCombined,
@@ -57,6 +61,7 @@ const groups = [
   { label: "工作台", items: [{ label: "总览", href: "/", icon: LayoutDashboard }] },
   {
     label: "遥测中心",
+    hiddenInSidebar: true,
     items: [
       { label: "数据总览", href: "/telemetry", icon: Activity },
       { label: "系统状态", href: "/telemetry/system", icon: Server },
@@ -73,6 +78,7 @@ const groups = [
   },
   {
     label: "赞助与权益",
+    hiddenInSidebar: true,
     items: [
       { label: "用户", href: "/sponsors/users", icon: Users },
       { label: "赞助订单", href: "/sponsors/orders", icon: ReceiptText },
@@ -82,6 +88,7 @@ const groups = [
   { label: "公告", items: [{ label: "公告管理", href: "/announcements", icon: Bell }] },
   {
     label: "运营",
+    hiddenInSidebar: true,
     items: [
       { label: "API Key", href: "/operations/api-keys", icon: KeyRound },
       { label: "API 用量", href: "/operations/usage", icon: Activity },
@@ -95,6 +102,9 @@ const groups = [
     ],
   },
 ];
+
+// Keep temporarily hidden groups available for breadcrumbs on direct visits.
+const sidebarGroups = groups.filter((group) => !group.hiddenInSidebar);
 
 function isActive(href: string, pathname: string) {
   if (href === "/") return pathname === "/";
@@ -133,7 +143,7 @@ function getBreadcrumbs(pathname: string) {
   return items;
 }
 
-function ShellSidebar({ session }: { session: AdminSession | null }) {
+function ShellSidebar({ session }: { session: AdminSession }) {
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
   const closeOnMobile = () => {
@@ -141,7 +151,7 @@ function ShellSidebar({ session }: { session: AdminSession | null }) {
   };
   const activeItem = matchItem(pathname)?.item;
 
-  const userInitial = (session?.identity.name || session?.identity.email || "A")
+  const userInitial = (session.identity.name || session.identity.email || "A")
     .slice(0, 2)
     .toUpperCase();
 
@@ -167,7 +177,7 @@ function ShellSidebar({ session }: { session: AdminSession | null }) {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        {groups.map((group) => (
+        {sidebarGroups.map((group) => (
           <SidebarGroup key={group.label}>
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarGroupContent>
@@ -191,36 +201,37 @@ function ShellSidebar({ session }: { session: AdminSession | null }) {
           </SidebarGroup>
         ))}
       </SidebarContent>
-      {session && (
-        <SidebarFooter>
-          <div className="flex items-center gap-2.5 rounded-xl border border-sidebar-border bg-sidebar-accent/50 p-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1.5">
-            <Avatar className="size-7 rounded-lg">
-              <AvatarFallback className="rounded-lg bg-primary/10 text-xs font-semibold text-primary">
-                {userInitial}
-              </AvatarFallback>
-            </Avatar>
-            <div className="grid flex-1 text-left text-xs leading-tight group-data-[collapsible=icon]:hidden">
-              <span className="truncate font-medium">
-                {session.identity.name || session.identity.email}
-              </span>
-              <span className="truncate text-[10px] text-muted-foreground">
-                {session.identity.email || "已认证管理员"}
-              </span>
-            </div>
-            <Button
-              asChild
-              variant="ghost"
-              size="icon-xs"
-              className="shrink-0 group-data-[collapsible=icon]:hidden"
-              title="退出登录"
-            >
-              <a href={session.logoutUrl} aria-label="退出登录">
-                <LogOut className="size-3.5 text-muted-foreground hover:text-foreground" />
-              </a>
-            </Button>
+      <SidebarFooter>
+        <div className="flex items-center gap-2.5 rounded-xl border border-sidebar-border bg-sidebar-accent/50 p-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1.5">
+          <Avatar className="size-7 rounded-lg">
+            <AvatarFallback className="rounded-lg bg-primary/10 text-xs font-semibold text-primary">
+              {userInitial}
+            </AvatarFallback>
+          </Avatar>
+          <div className="grid flex-1 text-left text-xs leading-tight group-data-[collapsible=icon]:hidden">
+            <span className="truncate font-medium">
+              {session.identity.name || session.identity.email}
+            </span>
+            <span className="truncate text-[10px] text-muted-foreground">
+              {session.identity.email || session.organization}
+            </span>
           </div>
-        </SidebarFooter>
-      )}
+          {session.expiresAt && (
+            <form method="post" action="/api/auth/logout">
+              <Button
+                type="submit"
+                variant="ghost"
+                size="icon-xs"
+                className="shrink-0 group-data-[collapsible=icon]:hidden"
+                title="退出登录"
+              >
+                <LogOut className="size-3.5 text-muted-foreground hover:text-foreground" />
+                <span className="sr-only">退出登录</span>
+              </Button>
+            </form>
+          )}
+        </div>
+      </SidebarFooter>
     </>
   );
 }
@@ -230,10 +241,33 @@ export function AdminShell({
   session,
 }: {
   children: React.ReactNode;
-  session: AdminSession | null;
+  session: AdminSession;
 }) {
   const pathname = usePathname();
-  if (pathname === "/login") return <>{children}</>;
+  useEffect(() => {
+    if (!session.expiresAt) return;
+    const signIn = () =>
+      window.location.replace(
+        "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search),
+      );
+    const checkSession = async () => {
+      if (document.visibilityState !== "visible") return;
+      const response = await fetch("/api/admin/session", { cache: "no-store" }).catch(() => null);
+      if (response?.status === 401) signIn();
+    };
+    // Check with the server before redirecting in case the browser clock is ahead.
+    const timer = window.setTimeout(
+      checkSession,
+      Math.max(0, session.expiresAt - Date.now()) + 1000,
+    );
+    document.addEventListener("visibilitychange", checkSession);
+    window.addEventListener("pageshow", checkSession);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkSession);
+      window.removeEventListener("pageshow", checkSession);
+    };
+  }, [session.expiresAt]);
 
   const breadcrumbs = getBreadcrumbs(pathname);
 
@@ -275,24 +309,16 @@ export function AdminShell({
               </Breadcrumb>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {session ? (
-                <>
-                  <Badge variant="success" className="hidden sm:inline-flex">
-                    已认证
-                  </Badge>
-                  <ThemeToggle />
-                  <Button asChild variant="outline" size="sm">
-                    <a href={session.logoutUrl}>退出</a>
+              <Badge variant="success" className="hidden sm:inline-flex">
+                {session.expiresAt ? "已认证" : "开发模式"}
+              </Badge>
+              <ThemeToggle />
+              {session.expiresAt && (
+                <form method="post" action="/api/auth/logout">
+                  <Button type="submit" variant="outline" size="sm">
+                    退出
                   </Button>
-                </>
-              ) : (
-                <>
-                  <Badge variant="destructive">未认证</Badge>
-                  <ThemeToggle />
-                  <Button asChild variant="outline" size="sm">
-                    <Link href="/">登录</Link>
-                  </Button>
-                </>
+                </form>
               )}
             </div>
           </header>

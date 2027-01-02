@@ -13,7 +13,7 @@ at `127.0.0.1:18088`. The Compose project is `axl-cloud`.
 | `api.axlmc.org`    | `/healthz`, `/readyz`, `/v1/*`                                      | Gateway and the service for each route class    |
 | `update.axlmc.org` | `/latest`, `/api/*`, `/v1/updates/*`, version and policy admin APIs | `updates`                                       |
 | `dist.axlmc.org`   | `/dist/*` through Cloudflare                                        | `assets`, with GitHub fallback for pruned files |
-| `admin.axlmc.org`  | `/api/public/announcements` and the Cloudflare Access-protected UI  | `axoadmin`, which calls internal service APIs   |
+| `admin.axlmc.org`  | `/api/public/announcements` and the GitHub OAuth-protected UI       | `axoadmin`, which calls internal service APIs   |
 
 The legacy update service is retired. Its systemd unit is disabled, and the
 update and assets `legacy` routing slots were removed. Restore application
@@ -55,6 +55,14 @@ containers. Compare the on-disk routing revision with the gateway's loaded
 revision. The management listener is `127.0.0.1:9090`.
 
 ## Release and recover
+
+Before deploying the GitHub OAuth release, configure
+the [OAuth App and runtime variables](../../apps/axoadmin/README.md#github-oauth-setup)
+together on Rainyun and recreate the AxoAdmin container. OpenResty must
+forward the public host and set `X-Forwarded-Proto` to
+`https`. Verify login, a protected page and logout before retiring the admin
+Cloudflare Access policy. Restore that policy and its previous environment
+settings before rolling back to a build that requires Access.
 
 1. Push the intended signed commit to `production`. The
    [production workflow](../../.github/workflows/production.yml) runs CI,
@@ -117,8 +125,11 @@ done
 | Missing AxoAdmin downstream trace   | The public announcement response and `admin.ui` gateway log verify the request to the admin route. AxoAdmin may not emit a matching downstream request ID. Report each verified hop explicitly.           |
 
 Normal responses include `/latest` `204` for no update, conditional `304`, a
-GitHub `302` for pruned historical artifacts, and a Cloudflare Access login
-redirect on anonymous visits to the admin UI. Check certificate coverage and
+GitHub `302` for pruned historical artifacts, and a `303` redirect to `/login`
+on anonymous visits to the admin UI. Anonymous `/api/admin/session` requests
+return JSON `401`. While the Cloudflare Access edge policy is active, a public
+probe of either URL can receive its `302` before reaching AxoAdmin.
+Check certificate coverage and
 expiry with `certbot certificates` and renewal with `systemctl list-timers
 certbot.timer`. The renewal deploy hook reloads OpenResty.
 

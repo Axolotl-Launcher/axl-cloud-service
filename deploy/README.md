@@ -33,7 +33,7 @@ for the active production topology, release verification, and incident triage.
 
 ```text
 Cloudflare (orange cloud: update./dist./api./admin.axlmc.org)
-        │  TLS (Full strict) + Cloudflare Access on admin.axlmc.org
+        │  TLS (Full strict)
       Caddy :80/:443
         │
      gateway :8080 ──┬── announcements :8081 (Bun/Elysia)
@@ -59,8 +59,8 @@ listener on loopback (`GATEWAY_INTERNAL_PORT`, default `9090`) for
 **AxoAdmin** (`apps/axoadmin`, host class `admin.ui` on `admin.axlmc.org` and
 `admin-new.axlmc.org`) is the in-cluster admin UI. Its server-side routes call
 the in-cluster announcements, updates and analytics APIs with per-service bearer
-tokens and store audit logs in `axoadmin.audit_logs`; public and admin requests
-stay protected by the Cloudflare Access JWT validated by AxoAdmin. Sponsors and
+tokens and store audit logs in `axoadmin.audit_logs`. GitHub OAuth and revocable
+Postgres sessions protect admin pages and APIs. Sponsors and
 telemetry proxies still point at external upstreams until those services are
 absorbed into the cluster. There is no wiki/middle-platform service in this
 stack.
@@ -127,11 +127,10 @@ previous application versions because the rollback restores containers only.
 
 ## Cloudflare and trusted proxies
 
-- Put `update.axlmc.org`, `dist.axlmc.org`, `api.axlmc.org` and
-  `admin.axlmc.org` (plus temporary `admin-new.axlmc.org` during cutover)
-  behind the Cloudflare proxy (orange cloud), TLS mode Full (strict). Protect
-  the admin hosts with a Cloudflare Access application and configure
-  `CF_ACCESS_TEAM_DOMAIN`/`CF_ACCESS_AUDIENCE` for AxoAdmin's JWT validation.
+- Put `update.axlmc.org`, `dist.axlmc.org` and `api.axlmc.org` behind the
+  Cloudflare proxy (orange cloud), TLS mode Full (strict). Admin sign-in
+  works over public HTTPS independently of Cloudflare Access. Preserve
+  `Host` and set `X-Forwarded-Proto` at the trusted TLS terminator.
 - The origin firewall should only accept Cloudflare IP ranges (or use a
   Cloudflare Tunnel). `GATEWAY_CLOUDFLARE_ONLY=true` and
   `ASSETS_CLOUDFLARE_ONLY=true` enforce the gate in-process as defence in
@@ -144,6 +143,14 @@ previous application versions because the rollback restores containers only.
   for automatic ACME or `:80` behind a tunnel). Set `ACME_EMAIL`.
 
 ## Admin authorization
+
+For new installations and migrations, follow the [GitHub OAuth setup](../apps/axoadmin/README.md#github-oauth-setup).
+Set `AXOADMIN_ORIGIN`, `AXOADMIN_GITHUB_CLIENT_ID`, `AXOADMIN_GITHUB_CLIENT_SECRET`
+and `AXOADMIN_GITHUB_ORG` in the runtime environment. The configured origin must
+match the GitHub callback and browser host. Missing credentials disable sign-in.
+Use a separate app and origin when testing a second hostname. Once OAuth works,
+retire the old Access application for the admin host. Keep the old Access policy
+available for rollback to a pre-OAuth build.
 
 Each service receives its own admin token (`ANNOUNCEMENTS_ADMIN_TOKEN`,
 `UPDATES_ADMIN_TOKEN`, `MIRRORS_ADMIN_TOKEN`, `SECURITY_ADMIN_TOKEN`,
