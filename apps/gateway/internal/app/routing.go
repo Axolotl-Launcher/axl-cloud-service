@@ -222,7 +222,7 @@ func (a *App) initRouting() error {
 
 	data, err := os.ReadFile(a.routingPath)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) && a.cfg.ReadSlot == "" {
 			a.logger.Warn("gateway: routing file not found at startup; using environment upstreams until it appears",
 				"path", a.routingPath, "error", err)
 			a.routingPollMu.Lock()
@@ -388,6 +388,28 @@ func usesAssetsTransport(class routes.RouteClass) bool {
 	return class == routes.ClassAssetsDownload || class == routes.ClassDownloadsPublic
 }
 
+// Only the canonical new targets are local to the slot. Explicit routing
+// changes and control-plane traffic retain their configured upstreams.
+func (a *App) readSlotTarget(class routes.RouteClass, resolution routingClassResolution) routingClassResolution {
+	if a.cfg.ReadSlot == "" || resolution.profile != "new" {
+		return resolution
+	}
+	switch class {
+	case routes.ClassAdminUI, routes.ClassAnnouncementsPublic, routes.ClassUpdatesPublic,
+		routes.ClassAssetsDownload, routes.ClassDownloadsPublic, routes.ClassSecurityPublic, routes.ClassNewsPublic:
+	default:
+		return resolution
+	}
+	target := *resolution.target
+	if target.Scheme != "http" || target.Hostname() != string(resolution.upstream) || target.Path != "" {
+		return resolution
+	}
+	target.Host = a.cfg.ReadSlot + "-" + target.Host
+	resolution.target = &target
+	resolution.rawURL = target.String()
+	return resolution
+}
+
 func (a *App) buildRoutingSnapshot(spec *validatedRoutingConfig, old *routingSnapshot) (*routingSnapshot, error) {
 	snapshot := &routingSnapshot{
 		revision: spec.revision,
@@ -400,6 +422,7 @@ func (a *App) buildRoutingSnapshot(spec *validatedRoutingConfig, old *routingSna
 		if !ok {
 			return nil, fmt.Errorf("routing: class %s has no resolution", class)
 		}
+		resolution = a.readSlotTarget(class, resolution)
 		key := proxyKey{assets: usesAssetsTransport(class), url: resolution.rawURL}
 		entry := snapshot.proxies[key]
 		if entry == nil && old != nil {

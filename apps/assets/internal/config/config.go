@@ -39,6 +39,7 @@ type Config struct {
 	DatabaseURL           string
 	InternalServiceToken  string
 	CloudflareOnly        bool
+	ReadOnly              bool
 	AllowRevokedDownloads bool
 	GitHubRepo            string
 	DistServer            string
@@ -107,6 +108,10 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg.CloudflareOnly, err = booleanEnv(lookup, "ASSETS_CLOUDFLARE_ONLY", true)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ReadOnly, err = booleanEnv(lookup, "ASSETS_READ_ONLY", false)
 	if err != nil {
 		return Config{}, err
 	}

@@ -79,3 +79,12 @@ server, external admin dependencies) and allows reversible cutovers.
 - Update analytics UI loses geo/browser/device splits that the old stats API
   exposed; the new analytics dimensions are client version/channel/platform/
   arch/package kind/source/UA class plus daily egress IP activity.
+
+## Production release slots
+
+OpenResty switches between two warmed gateways after the inactive slot passes
+readiness and contract probes. Slot gateways share the routing file and resolve
+canonical `new` read-route targets locally. Explicit operator profiles and
+control-plane routes keep their configured targets. The updates publisher and
+assets writer remain singletons. The previous read slot stays live for draining
+and rollback. Migrations must support both versions while the slots overlap.

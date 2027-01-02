@@ -26,6 +26,7 @@ const DefaultGitHubRepo = "Axolotl-Launcher/Axolotl"
 type Options struct {
 	ServiceToken          string
 	CloudflareOnly        bool
+	ReadOnly              bool
 	AllowRevokedDownloads bool
 	GitHubRepo            string
 	DistServer            string
@@ -72,6 +73,9 @@ func Register(e *echo.Echo, svc *blob.Service, opts Options) *Handler {
 	e.GET("/dist/:version/:filename", h.dist, distMiddleware...)
 	e.HEAD("/dist/:version/:filename", h.dist, distMiddleware...)
 	e.OPTIONS("/dist/:version/:filename", h.dist, distMiddleware...)
+	if opts.ReadOnly {
+		return h
+	}
 
 	auth := servicekit.ServiceAuth(opts.ServiceToken)
 	e.POST("/internal/releases/:version/stage", h.stage, auth)

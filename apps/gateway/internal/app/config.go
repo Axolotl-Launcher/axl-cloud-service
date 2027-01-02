@@ -156,6 +156,8 @@ type Config struct {
 	// RoutingFile enables the hot-reloaded blue-green routing snapshot when
 	// non-empty. Empty uses the environment GATEWAY_UPSTREAM_* upstreams.
 	RoutingFile string
+	// ReadSlot optionally resolves canonical read routes to this deployment slot.
+	ReadSlot string
 	// RoutingPollInterval is the routing file poll period.
 	RoutingPollInterval time.Duration
 }
@@ -454,6 +456,9 @@ func (c Config) Validate() error {
 	if err := c.Analytics.Validate(); err != nil {
 		return err
 	}
+	if c.ReadSlot != "" && (c.RoutingFile == "" || (c.ReadSlot != "blue" && c.ReadSlot != "green")) {
+		return fmt.Errorf("gateway read slot requires a routing file and must be blue or green")
+	}
 	if c.RoutingPollInterval <= 0 {
 		return fmt.Errorf("routing poll interval must be positive, got %s", c.RoutingPollInterval)
 	}
@@ -661,6 +666,9 @@ func ConfigFromLookupEnv(lookup func(string) (string, bool)) (Config, error) {
 	if v, ok := get(envRoutingFile); ok {
 		// An explicitly empty value disables the routing file.
 		cfg.RoutingFile = v
+	}
+	if v, ok := get("GATEWAY_READ_SLOT"); ok {
+		cfg.ReadSlot = v
 	}
 	if v, ok := get(envRoutingPollInterval); ok && v != "" {
 		d, parseErr := parseTimeoutValue(v)

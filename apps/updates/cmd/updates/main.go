@@ -178,7 +178,13 @@ func run() error {
 
 	workerCtx, cancelWorker := context.WithCancel(rootCtx)
 	defer cancelWorker()
-	go worker.Run(workerCtx)
+	publisherEnabled, err := strconv.ParseBool(envDefault("UPDATES_PUBLISHER_ENABLED", "true"))
+	if err != nil {
+		return fmt.Errorf("UPDATES_PUBLISHER_ENABLED must be true or false")
+	}
+	if publisherEnabled {
+		go worker.Run(workerCtx)
+	}
 
 	err = server.Run(rootCtx)
 	cancelWorker()

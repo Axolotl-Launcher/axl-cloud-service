@@ -27,6 +27,7 @@ type Options struct {
 	DistRoot         string
 	MaxArtifactBytes int64
 	DownloadTimeout  time.Duration
+	ReadOnly         bool
 	Now              func() time.Time
 	HTTPClient       *http.Client
 }
@@ -63,8 +64,10 @@ func New(st store.Store, opts Options) (*Service, error) {
 		opts.Now = time.Now
 	}
 	staging := filepath.Join(opts.DistRoot, StagingDirName)
-	if err := os.MkdirAll(staging, 0o755); err != nil {
-		return nil, fmt.Errorf("create dist root: %w", err)
+	if !opts.ReadOnly {
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			return nil, fmt.Errorf("create dist root: %w", err)
+		}
 	}
 	client := opts.HTTPClient
 	if client == nil {
@@ -93,6 +96,17 @@ func (s *Service) StagingDir() string { return s.staging }
 
 // Store returns the backing store.
 func (s *Service) Store() store.Store { return s.store }
+
+// CheckReadable verifies that the distribution directory can be listed.
+func (s *Service) CheckReadable(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := os.ReadDir(s.opts.DistRoot); err != nil {
+		return fmt.Errorf("dist root unreadable: %w", err)
+	}
+	return nil
+}
 
 // CheckWritable verifies that DIST_ROOT and its staging directory accept new
 // files. It is used as a readiness probe.
