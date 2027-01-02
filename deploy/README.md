@@ -99,6 +99,10 @@ procedure.
 
 Push to `production` to run the workspace CI, publish the ten application
 images to GHCR with the commit SHA as their tag, and deploy them to Rainyun.
+Keep the image prefix `ghcr.io/axolotl-launcher/axl-cloud-service` in
+`.github/workflows/production.yml` in sync with the installed
+`deploy/scripts/rainyun-production.sh` command. The GitHub repository name
+can change independently of this registry path.
 The release job SSHes into the host using the `production` GitHub environment.
 Restrict that environment to the `production` branch and set:
 
