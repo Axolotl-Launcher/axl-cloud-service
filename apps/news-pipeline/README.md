@@ -157,9 +157,11 @@ characters of `sha256(canonicalUrl)`.
 
 - `openai-compatible` adapter: `POST ${NEWS_TRANSLATOR_BASE_URL}/chat/completions`
   with optional `Authorization: Bearer <NEWS_TRANSLATOR_API_KEY>`, JSON body
-  `{model, temperature: 0.2, messages:[{role:"system", content: SYSTEM_PROMPT},
+  `{model, messages:[{role:"system", content: SYSTEM_PROMPT},
   {role:"user", content: JSON.stringify({target_lang, prompt_version, blocks})}],
-  response_format:{type:"json_object"}}`. Non-2xx, malformed envelope JSON,
+  response_format:{type:"json_object"}}`. The adapter omits `temperature`
+  so models that require their default value can accept the request.
+  Non-2xx, malformed envelope JSON,
   missing `choices[0].message.content` or malformed content raise
   `translation_error`. Assistant content is parsed as
   `{"blocks":[{"id":"...","html":"..."}]}` (`text` is accepted as an alias for

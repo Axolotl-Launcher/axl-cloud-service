@@ -192,7 +192,7 @@ describe("OpenAICompatibleTranslator", () => {
     expect(recorded.method).toBe("POST");
     expect(recorded.authorization).toBe("Bearer sk-local-test");
     expect(recorded.body["model"]).toBe("test-model");
-    expect(recorded.body["temperature"]).toBe(0.2);
+    expect(recorded.body).not.toHaveProperty("temperature");
     expect(recorded.body["response_format"]).toEqual({ type: "json_object" });
     const messages = recorded.body["messages"] as Array<{ role: string; content: string }>;
     expect(messages[0]?.role).toBe("system");

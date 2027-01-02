@@ -180,7 +180,6 @@ export class OpenAICompatibleTranslator implements Translator {
     }
     const payload = {
       model: this.model,
-      temperature: 0.2,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userContent },
