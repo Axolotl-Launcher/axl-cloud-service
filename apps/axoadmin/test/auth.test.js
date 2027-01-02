@@ -13,6 +13,7 @@ import { GET as callback } from "../app/api/auth/github/callback/route";
 import { POST as logout } from "../app/api/auth/logout/route";
 
 const origin = "https://admin.example.org";
+const issuer = "https://github.com/login/oauth";
 const org = "Axolotl-Launcher";
 const original = { ...process.env };
 const testDb = process.env.TEST_DATABASE_URL;
@@ -121,8 +122,9 @@ describe.skipIf(!testDb)("GitHub login with a real Postgres session store", () =
     const state = url.searchParams.get("state");
     const challenge = url.searchParams.get("code_challenge");
     const cookie = flowCookie + "=" + response.cookies.get(flowCookie).value;
-    const finish = (query = "code=" + crypto.randomUUID() + "&state=" + state) =>
-      callback(request("/api/auth/github/callback?" + query, { cookie }));
+    const finish = (
+      query = new URLSearchParams({ code: crypto.randomUUID(), state, iss: issuer }).toString(),
+    ) => callback(request("/api/auth/github/callback?" + query, { cookie }));
     return { state, challenge, finish };
   }
 
@@ -154,6 +156,27 @@ describe.skipIf(!testDb)("GitHub login with a real Postgres session store", () =
     return result;
   }
 
+  test("GitHub issuer is checked before exchanging a code", async () => {
+    const denied = await begin();
+    const validIssuer = new URLSearchParams({
+      error: "access_denied",
+      state: denied.state,
+      iss: issuer,
+    });
+    expect((await denied.finish(validIssuer.toString())).headers.get("location")).toBe(
+      "/login?error=cancelled",
+    );
+    const other = await begin();
+    const invalidIssuer = new URLSearchParams({
+      code: crypto.randomUUID(),
+      state: other.state,
+      iss: "https://other.example.org/login/oauth",
+    });
+    const rejected = await other.finish(invalidIssuer.toString());
+    expect(rejected.headers.get("location")).toBe("/login?error=invalid_response");
+    expect(rejected.cookies.has(sessionCookie)).toBe(false);
+  });
+
   test("only one callback can consume an attempt and cancellation cannot sign in", async () => {
     const { state, finish } = await begin();
     const denied = await finish("error=access_denied&state=" + state);
@@ -164,7 +187,7 @@ describe.skipIf(!testDb)("GitHub login with a real Postgres session store", () =
       (await other.finish("code=" + crypto.randomUUID() + "&state=" + state)).headers.get(
         "location",
       ),
-    ).toBe("/login?error=expired");
+    ).toBe("/login?error=invalid_response");
   });
 
   const user = { id: 1234, login: "test-admin" };

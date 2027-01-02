@@ -20,8 +20,9 @@ import {
   tokenHash,
 } from "./access";
 
+// https://github.com/.well-known/oauth-authorization-server/login/oauth
 const github = {
-  issuer: "https://github.com",
+  issuer: "https://github.com/login/oauth",
   authorization_endpoint: "https://github.com/login/oauth/authorize",
   token_endpoint: "https://github.com/login/oauth/access_token",
 };
@@ -171,9 +172,11 @@ async function completeLogin(request: Request) {
   let params: URLSearchParams;
   try {
     params = oauth.validateAuthResponse(github, config.client, new URL(request.url), flow.state);
-    if (!params.get("code")) return loginError("expired");
+    if (!params.get("code")) return loginError("invalid_response");
   } catch (error) {
-    return loginError(error instanceof oauth.AuthorizationResponseError ? "cancelled" : "expired");
+    if (error instanceof oauth.AuthorizationResponseError && error.error === "access_denied")
+      return loginError("cancelled");
+    return loginError("invalid_response");
   }
   const user = await lookupMember(config, params, flow.verifier);
   if (!user) return loginError("membership");
