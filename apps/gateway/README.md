@@ -302,6 +302,12 @@ Status and metrics:
 - Hop-by-hop headers and inbound `Forwarded` / `X-Forwarded-*` headers are
   stripped by the reverse proxy; all other client headers (`X-Axl-*`, `Accept-Language`,
   `Authorization`, ...) are forwarded unchanged.
+- For `admin.ui`, the gateway uses the matched request host for both `Host`
+  and `X-Forwarded-Host` so AxoAdmin can check the browser's `Origin`. When
+  the direct peer belongs to `TRUSTED_PROXY_CIDRS`, a single
+  `X-Forwarded-Proto: https` preserves HTTPS across the internal HTTP hop.
+  Otherwise the gateway uses its own connection scheme. The TLS terminator
+  must preserve the public host and overwrite any client-supplied scheme.
 - `X-Request-ID` from the gateway context is sent upstream and written to the
   response, replacing any upstream-generated value.
 - Upstream status, headers and body are passed through. Upstream redirects are

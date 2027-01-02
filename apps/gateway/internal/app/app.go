@@ -113,6 +113,7 @@ type App struct {
 	cfg               Config
 	logger            *slog.Logger
 	classifier        *routes.Classifier
+	trustedProxies    []*net.IPNet
 	proxies           map[routes.Upstream]*proxyEntry
 	generalTransport  *http.Transport
 	assetsTransport   *http.Transport
@@ -175,11 +176,16 @@ func New(cfg Config, opts ...Option) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gateway: classifier: %w", err)
 	}
+	trustedProxies, err := servicekit.ParseCIDRs(cfg.ServiceKit.TrustedProxyCIDRs)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: trusted proxies: %w", err)
+	}
 
 	a := &App{
 		cfg:               cfg,
 		logger:            logger,
 		classifier:        classifier,
+		trustedProxies:    trustedProxies,
 		proxies:           make(map[routes.Upstream]*proxyEntry),
 		rateLimitDisabled: cfg.RateLimitDisabled,
 		rateLimited:       make(map[string]echo.HandlerFunc),
@@ -205,7 +211,7 @@ func New(cfg Config, opts ...Option) (*App, error) {
 		a.proxies[entry.name] = &proxyEntry{
 			target: target,
 			proxy: &httputil.ReverseProxy{
-				Rewrite:        rewriteProxyRequest(target),
+				Rewrite:        a.rewriteProxyRequest(target),
 				ModifyResponse: modifyProxyResponse,
 				ErrorHandler:   a.handleProxyError,
 				Transport:      transport,
@@ -636,23 +642,53 @@ func (a *App) proxy(c *echo.Context, result routes.Result, entry *proxyEntry) er
 	return nil
 }
 
-func rewriteProxyRequest(target *url.URL) func(*httputil.ProxyRequest) {
+// Only the direct proxy can attest that it terminated TLS. A chain of values
+// is ambiguous, so keep SetXForwarded's transport-derived scheme in that case.
+func (a *App) forwardedHTTPS(req *http.Request) bool {
+	values := req.Header.Values("X-Forwarded-Proto")
+	if len(values) != 1 || !strings.EqualFold(strings.TrimSpace(values[0]), "https") {
+		return false
+	}
+	host, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		host = req.RemoteAddr
+	}
+	peer := net.ParseIP(host)
+	for _, network := range a.trustedProxies {
+		if network.Contains(peer) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) rewriteProxyRequest(target *url.URL) func(*httputil.ProxyRequest) {
 	return func(pr *httputil.ProxyRequest) {
 		pr.SetURL(target)
 		// ReverseProxy sanitizes unparsable query parameters before Rewrite;
 		// restore the inbound raw query verbatim.
 		pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 		pr.SetXForwarded()
+		state, _ := pr.In.Context().Value(proxyStateKey{}).(*proxyRequestState)
+		if state == nil {
+			return
+		}
+		if state.class == routes.ClassAdminUI {
+			// AxoAdmin compares Origin with the public host and scheme. Use the
+			// host matched by the classifier, never an inbound X-Forwarded-Host.
+			pr.Out.Host = pr.In.Host
+			if a.forwardedHTTPS(pr.In) {
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			}
+		}
 		// Rewrite strips inbound forwarding headers before this callback, so
 		// SetXForwarded would only see the direct peer. Forward the resolved
 		// client IP instead so downstream gates (e.g. assets' Cloudflare-only
 		// check behind this trusted gateway hop) see the real origin.
-		if state, ok := pr.In.Context().Value(proxyStateKey{}).(*proxyRequestState); ok && state != nil && state.c != nil {
-			if ip := strings.TrimSpace(servicekit.RealIP(state.c)); ip != "" {
-				pr.Out.Header.Set("X-Forwarded-For", ip)
-			}
+		if ip := strings.TrimSpace(servicekit.RealIP(state.c)); ip != "" {
+			pr.Out.Header.Set("X-Forwarded-For", ip)
 		}
-		if state, ok := pr.In.Context().Value(proxyStateKey{}).(*proxyRequestState); ok && state.requestID != "" {
+		if state.requestID != "" {
 			pr.Out.Header.Set(servicekit.HeaderRequestID, state.requestID)
 		}
 	}

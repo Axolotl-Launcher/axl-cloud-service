@@ -728,6 +728,63 @@ func TestAdminUIHostRouting(t *testing.T) {
 	}
 }
 
+func TestAdminUIForwardedOrigin(t *testing.T) {
+	t.Parallel()
+
+	const host = "admin.axlmc.org"
+	const path = "/api/admin/announcements/local-draft/publish"
+	const proxy = "172.28.0.1:1234"
+	admin := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Seen-Host", r.Host)
+		w.Header().Set("Seen-Forwarded-Host", r.Header.Get("X-Forwarded-Host"))
+		w.Header().Set("Seen-Proto", r.Header.Get("X-Forwarded-Proto"))
+		w.Header().Set("Seen-Origin", r.Header.Get("Origin"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	h := newHarness(t, harnessOptions{mutate: func(cfg *Config) {
+		cfg.ServiceKit.TrustedProxyCIDRs = "172.28.0.0/16"
+		cfg.Upstreams.Axoadmin = admin.URL
+	}})
+
+	for _, tc := range []struct {
+		name, peer, scheme, origin string
+		forwarded                  []string
+		wantProto                  string
+	}{
+		{"TLS terminated at proxy", proxy, "http", "https://" + host, []string{"https"}, "https"},
+		{"cross-site origin stays distinct", proxy, "http", "https://other.example", []string{"https"}, "https"},
+		{"untrusted peer", "127.0.0.1:1234", "http", "https://" + host, []string{"https"}, "http"},
+		{"no forwarded scheme", proxy, "http", "https://" + host, nil, "http"},
+		{"ambiguous scheme", proxy, "http", "https://" + host, []string{"https, http"}, "http"},
+		{"duplicate headers", proxy, "http", "https://" + host, []string{"https", "http"}, "http"},
+		{"direct TLS", "192.0.2.1:1234", "https", "https://" + host, []string{"http"}, "https"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.scheme+"://"+host+path, nil)
+			req.RemoteAddr = tc.peer
+			req.Header.Set("Origin", tc.origin)
+			req.Header.Set("X-Forwarded-Host", "other.example")
+			req.Header.Set("X-Forwarded-For", "192.0.2.2")
+			for _, proto := range tc.forwarded {
+				req.Header.Add("X-Forwarded-Proto", proto)
+			}
+			rec := httptest.NewRecorder()
+			h.handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
+			}
+			for key, want := range map[string]string{
+				"Seen-Host": host, "Seen-Forwarded-Host": host,
+				"Seen-Proto": tc.wantProto, "Seen-Origin": tc.origin,
+			} {
+				if got := rec.Header().Get(key); got != want {
+					t.Errorf("%s = %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestAccessLogRouteClassAdminUIHost(t *testing.T) {
 	t.Parallel()
 

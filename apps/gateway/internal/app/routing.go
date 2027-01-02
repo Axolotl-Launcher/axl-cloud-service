@@ -415,7 +415,7 @@ func (a *App) buildRoutingSnapshot(spec *validatedRoutingConfig, old *routingSna
 				target:    resolution.target,
 				transport: transport,
 				proxy: &httputil.ReverseProxy{
-					Rewrite:        rewriteProxyRequest(resolution.target),
+					Rewrite:        a.rewriteProxyRequest(resolution.target),
 					ModifyResponse: modifyProxyResponse,
 					ErrorHandler:   a.handleProxyError,
 					Transport:      transport,
