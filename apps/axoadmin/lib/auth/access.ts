@@ -31,6 +31,23 @@ export const sessionCookie = prefix + "session";
 export const flowCookie = prefix + "oauth";
 export const cookieOptions = { httpOnly: true, secure, sameSite: "lax", path: "/" } as const;
 
+type LoginStage =
+  | "start"
+  | "callback"
+  | "exchange"
+  | "membership"
+  | "profile"
+  | "session"
+  | "session_read"
+  | "internal";
+
+// Never serialize an exception, its cause, the provider body or the request URL.
+export function reportLoginFailure(stage: LoginStage, reason: string, status?: number) {
+  const ref = crypto.randomUUID();
+  console.warn(JSON.stringify({ event: "github_login_failed", stage, reason, status, ref }));
+  return { error: reason, ref };
+}
+
 export function publicOrigin() {
   const value = process.env.AXOADMIN_ORIGIN?.trim();
   if (!value) return undefined;

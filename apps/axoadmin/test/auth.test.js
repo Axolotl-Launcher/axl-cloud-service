@@ -192,14 +192,142 @@ describe.skipIf(!testDb)("GitHub login with a real Postgres session store", () =
 
   const user = { id: 1234, login: "test-admin" };
   const membership = { state: "active", organization: { login: org }, user };
+
+  test("GitHub failures report the stage without recording credentials or provider bodies", async () => {
+    const secret = crypto.randomUUID();
+    const token = () =>
+      Response.json({ access_token: secret, token_type: "bearer", scope: "read:org" });
+    const denial = (error, status) => () =>
+      Response.json({ error, error_description: secret }, { status });
+    const cases = [
+      ["exchange", "github_credentials", [denial("incorrect_client_credentials", 200)]],
+      ["exchange", "github_code", [denial("bad_verification_code", 400)]],
+      ["exchange", "github_callback", [denial("redirect_uri_mismatch", 200)]],
+      ["exchange", "github_email", [denial("unverified_user_email", 200)]],
+      ["exchange", "github_exchange", [denial(secret, 200)]],
+      [
+        "exchange",
+        "github_network",
+        [
+          () => {
+            throw new TypeError(secret);
+          },
+        ],
+      ],
+      [
+        "membership",
+        "github_timeout",
+        [
+          token,
+          () => {
+            throw new DOMException(secret, "TimeoutError");
+          },
+        ],
+      ],
+      [
+        "membership",
+        "github_rate_limit",
+        [
+          token,
+          () => new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+        ],
+      ],
+      ["membership", "github_forbidden", [token, () => new Response(null, { status: 403 })]],
+      ["membership", "membership", [token, () => new Response(null, { status: 404 })]],
+      [
+        "membership",
+        "github_token",
+        [
+          token,
+          () => new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } }),
+        ],
+      ],
+      [
+        "profile",
+        "github_profile",
+        [
+          token,
+          () => Response.json({ ...membership, user: null }),
+          () => new Response(null, { status: 502 }),
+        ],
+      ],
+    ];
+    const realFetch = globalThis.fetch;
+    const warn = console.warn;
+    try {
+      for (const [stage, reason, responses] of cases) {
+        const { finish } = await begin();
+        const logs = [];
+        console.warn = (...args) => logs.push(args.join(" "));
+        globalThis.fetch = async () => responses.shift()();
+        const result = await finish();
+        expect(result.cookies.has(sessionCookie)).toBe(false);
+        const location = new URL(result.headers.get("location"), origin);
+        expect(location.searchParams.get("error")).toBe(reason);
+        expect(location.href).not.toContain(secret);
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).not.toContain(secret);
+        const log = JSON.parse(logs[0]);
+        expect(log).toMatchObject({
+          event: "github_login_failed",
+          stage,
+          reason,
+          ref: location.searchParams.get("ref"),
+        });
+        expect(
+          Object.keys(log).every((k) => ["event", "stage", "reason", "status", "ref"].includes(k)),
+        ).toBe(true);
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+      console.warn = warn;
+    }
+  });
+
   test("membership must be active and in the configured organization", async () => {
     for (const payload of [
       { ...membership, state: "pending" },
       { ...membership, organization: { login: "elsewhere" } },
     ]) {
       const response = await authorize(payload);
-      expect(response.headers.get("location")).toBe("/login?error=membership");
+      expect(new URL(response.headers.get("location"), origin).searchParams.get("error")).toBe(
+        "membership",
+      );
       expect(response.cookies.has(sessionCookie)).toBe(false);
+    }
+  });
+
+  test("database failures distinguish session creation and read without granting access", async () => {
+    const { finish } = await begin();
+    const realFetch = globalThis.fetch;
+    const warn = console.warn;
+    const logs = [];
+    try {
+      console.warn = (entry) => logs.push(JSON.parse(entry));
+      globalThis.fetch = async (url) => {
+        if (url === "https://github.com/login/oauth/access_token")
+          return Response.json({ access_token: crypto.randomUUID(), token_type: "bearer" });
+        delete process.env.ADMIN_DATABASE_URL;
+        return Response.json(membership);
+      };
+      const response = await finish();
+      expect(response.cookies.has(sessionCookie)).toBe(false);
+      const read = await middleware(request("/", { cookie: sessionCookie + "=" + "a".repeat(43) }));
+      for (const [index, result] of [response, read].entries()) {
+        expect(result.status).toBe(303);
+        const loginUrl = new URL(result.headers.get("location"), origin);
+        expect(loginUrl.searchParams.get("error")).toBe("session_store");
+        expect(logs[index]).toEqual({
+          event: "github_login_failed",
+          stage: index === 0 ? "session" : "session_read",
+          reason: "session_store",
+          ref: loginUrl.searchParams.get("ref"),
+        });
+      }
+    } finally {
+      process.env.ADMIN_DATABASE_URL = env.ADMIN_DATABASE_URL;
+      globalThis.fetch = realFetch;
+      console.warn = warn;
     }
   });
 

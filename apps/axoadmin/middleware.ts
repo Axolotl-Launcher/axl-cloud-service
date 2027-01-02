@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { NextResponse, type NextRequest } from "next/server";
-import { AdminAuthError, authFailure, getAdminSession, publicOrigin } from "@/lib/auth/access";
+import {
+  AdminAuthError,
+  authFailure,
+  getAdminSession,
+  publicOrigin,
+  reportLoginFailure,
+} from "@/lib/auth/access";
 
 export const config = {
   runtime: "nodejs",
@@ -32,8 +38,11 @@ export async function middleware(request: NextRequest) {
     query.delete("_rsc");
     if (pathname !== "/" || query.size)
       login.searchParams.set("next", pathname + (query.size ? "?" + query : ""));
-    if (!(error instanceof AdminAuthError && error.status === 401))
-      login.searchParams.set("error", "unavailable");
+    if (!(error instanceof AdminAuthError && error.status === 401)) {
+      const failure = reportLoginFailure("session_read", "session_store");
+      login.searchParams.set("error", failure.error);
+      login.searchParams.set("ref", failure.ref);
+    }
     return NextResponse.redirect(login, { status: 303, headers: { "cache-control": "no-store" } });
   }
   if (isApi && !["GET", "HEAD", "OPTIONS"].includes(request.method)) {

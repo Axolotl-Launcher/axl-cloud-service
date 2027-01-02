@@ -79,6 +79,14 @@ leaves the organization, delete their rows from `axoadmin.sessions` by `github_i
 for immediate revocation, otherwise they expire within an hour. Expired sessions
 are rejected on read and cleaned up on subsequent logins.
 
+For sign-in failures match the short reference on the login page to the
+prefix of `ref` in the container's `github_login_failed` JSON warnings. The
+stage identifies the database operation (`start`, `callback`, `session`, `session_read`),
+GitHub call (`exchange`, `membership`, `profile`) or unexpected application error
+(`internal`). Only the category, stage, HTTP status
+when available and generated reference are recorded. Never collect callback
+URLs, cookie values, exception bodies or OAuth credentials in reports.
+
 ## Audit logs (cluster Postgres)
 
 Audit logs live in the `axoadmin` schema in the shared cluster Postgres
