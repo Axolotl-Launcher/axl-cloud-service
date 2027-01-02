@@ -82,6 +82,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/analytics/traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get five-minute request and distinct egress IP counts
+         * @description Returns the last 14 days of completed five-minute intervals across all route classes in UTC order, including zeroes for empty intervals. Requires the same analytics role or admin token as daily reports.
+         */
+        get: operations["getAnalyticsTraffic"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/analytics/requests": {
         parameters: {
             query?: never;
@@ -255,6 +275,26 @@ export interface components {
             days: components["schemas"]["AnalyticsActiveDay"][];
             /** @description Methodology notes and caveats for interpreting the estimates. */
             notes: string;
+        };
+        AnalyticsTrafficPoint: {
+            /**
+             * Format: date-time
+             * @description Inclusive UTC start of the five-minute interval.
+             */
+            start: string;
+            /**
+             * Format: int64
+             * @description Unique non-empty daily IP hashes within this interval.
+             */
+            distinct_egress_ips: number;
+            /**
+             * Format: int64
+             * @description All requests, including requests without an IP hash.
+             */
+            requests: number;
+        };
+        AnalyticsTraffic: {
+            points: components["schemas"]["AnalyticsTrafficPoint"][];
         };
         /** @description Retained raw request event. Includes raw client IP and user-agent fields; access is restricted and audited. */
         AnalyticsRawEvent: {
@@ -628,6 +668,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid admin bearer token. */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The authenticated principal lacks the `analytics` role. */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded. */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The analytics service is temporarily unavailable. */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getAnalyticsTraffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Five-minute traffic series. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsTraffic"];
                 };
             };
             /** @description Missing or invalid admin bearer token. */

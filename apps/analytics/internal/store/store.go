@@ -75,6 +75,12 @@ type ActiveRow struct {
 	SecurityRequests  int64
 }
 
+// TrafficCounts combines all route classes in one five-minute interval.
+type TrafficCounts struct {
+	DistinctEgressIPs int64
+	Requests          int64
+}
+
 // RawCursor is the opaque pagination position of the raw event listing.
 type RawCursor struct {
 	OccurredAt time.Time
@@ -113,6 +119,7 @@ type RawAccessLog struct {
 type PruneResult struct {
 	EventsDeleted    int64
 	AccessLogDeleted int64
+	TrafficDeleted   int64
 }
 
 // Store is the persistence contract shared by MemoryStore and PostgresStore.
@@ -125,9 +132,10 @@ type Store interface {
 	Breakdown(ctx context.Context, q BreakdownQuery) ([]BreakdownRow, error)
 	FailureCounts(ctx context.Context, q RangeQuery) ([]FailureRow, error)
 	ActiveDaily(ctx context.Context, q RangeQuery) ([]ActiveRow, error)
+	Traffic(ctx context.Context, from, to time.Time) (map[time.Time]TrafficCounts, error)
 	DistinctEgressByDay(ctx context.Context, fromDay, toDay time.Time, routeClass string) (map[string]int64, error)
 	QueryRawEvents(ctx context.Context, q RawQuery, audit RawAccessLogEntry) ([]domain.Event, error)
-	Prune(ctx context.Context, rawCutoff, accessCutoff time.Time) (PruneResult, error)
+	Prune(ctx context.Context, rawCutoff, accessCutoff, trafficCutoff time.Time) (PruneResult, error)
 }
 
 func roundLatency(ms float64) int64 {

@@ -91,6 +91,7 @@ func Register(e *echo.Echo, st store.Store, opts Options) (*Handler, error) {
 	admin.GET("/breakdown", h.getBreakdown)
 	admin.GET("/failures", h.getFailures)
 	admin.GET("/active", h.getActive)
+	admin.GET("/traffic", h.getTraffic)
 
 	// Raw detail access uses the dedicated raw token or an OIDC token with
 	// the analytics.raw (or admin) role. The static admin token cannot reach

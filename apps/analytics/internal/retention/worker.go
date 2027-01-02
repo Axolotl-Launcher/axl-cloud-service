@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package retention implements the analytics retention worker. It deletes raw
-// events older than the configured retention window and raw access audit rows
-// older than AccessLogRetentionDays. Daily rollups and egress rows are kept
-// forever.
+// events, five-minute traffic and audit rows at their respective cutoffs.
+// Daily rollups and daily egress rows are kept forever.
 package retention
 
 import (
@@ -12,13 +11,14 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Axolotl-Launcher/axl-cloud-service/apps/analytics/internal/domain"
 	"github.com/Axolotl-Launcher/axl-cloud-service/apps/analytics/internal/store"
 )
 
 // AccessLogRetentionDays is how long raw access audit rows are kept.
 const AccessLogRetentionDays = 90
 
-// Worker periodically prunes expired raw analytics data.
+// Worker periodically prunes expired raw events, traffic and access logs.
 type Worker struct {
 	store            store.Store
 	rawRetentionDays int
@@ -103,9 +103,10 @@ func (w *Worker) runOnce(ctx context.Context) {
 		w.logger.Error("analytics retention failed", "error", err)
 		return
 	}
-	if result.EventsDeleted > 0 || result.AccessLogDeleted > 0 {
+	if result.EventsDeleted > 0 || result.AccessLogDeleted > 0 || result.TrafficDeleted > 0 {
 		w.logger.Info("analytics retention completed",
 			"events_deleted", result.EventsDeleted,
+			"traffic_rows_deleted", result.TrafficDeleted,
 			"raw_access_log_deleted", result.AccessLogDeleted,
 		)
 	}
@@ -114,7 +115,8 @@ func (w *Worker) runOnce(ctx context.Context) {
 // RunRetention prunes raw data once. Raw events with occurred_at strictly
 // older than now-rawRetentionDays and raw access log rows with occurred_at
 // strictly older than now-90d are deleted. Rows exactly at the cutoff are
-// kept. Rollups and egress rows are never deleted.
+// kept. Five-minute traffic expires independently after 14 days. Daily
+// rollups and daily egress rows are never deleted.
 func (w *Worker) RunRetention(ctx context.Context) (store.PruneResult, error) {
 	if w.store == nil {
 		return store.PruneResult{}, nil
@@ -122,5 +124,6 @@ func (w *Worker) RunRetention(ctx context.Context) (store.PruneResult, error) {
 	now := w.now().UTC()
 	rawCutoff := now.Add(-time.Duration(w.rawRetentionDays) * 24 * time.Hour)
 	accessCutoff := now.Add(-time.Duration(AccessLogRetentionDays) * 24 * time.Hour)
-	return w.store.Prune(ctx, rawCutoff, accessCutoff)
+	trafficCutoff, _ := domain.TrafficWindow(now)
+	return w.store.Prune(ctx, rawCutoff, accessCutoff, trafficCutoff)
 }

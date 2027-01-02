@@ -77,6 +77,16 @@ type activeDTO struct {
 	Notes string         `json:"notes"`
 }
 
+type trafficPointDTO struct {
+	Start             string `json:"start"`
+	DistinctEgressIPs int64  `json:"distinct_egress_ips"`
+	Requests          int64  `json:"requests"`
+}
+
+type trafficDTO struct {
+	Points []trafficPointDTO `json:"points"`
+}
+
 func formatTimestamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
@@ -244,6 +254,24 @@ func (h *Handler) getFailures(c *echo.Context) error {
 	resp := failuresDTO{Items: make([]failureItemDTO, 0, len(rows))}
 	for _, row := range rows {
 		resp.Items = append(resp.Items, failureItemDTO{RouteClass: row.RouteClass, Code: row.Code, Count: row.Count})
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) getTraffic(c *echo.Context) error {
+	from, to := domain.TrafficWindow(h.now())
+	buckets, err := h.store.Traffic(c.Request().Context(), from, to)
+	if err != nil {
+		return err
+	}
+	resp := trafficDTO{Points: make([]trafficPointDTO, 0, domain.TrafficRetention/domain.TrafficInterval)}
+	for start := from; start.Before(to); start = start.Add(domain.TrafficInterval) {
+		counts := buckets[start]
+		resp.Points = append(resp.Points, trafficPointDTO{
+			Start:             formatTimestamp(start),
+			DistinctEgressIPs: counts.DistinctEgressIPs,
+			Requests:          counts.Requests,
+		})
 	}
 	return c.JSON(http.StatusOK, resp)
 }

@@ -166,6 +166,10 @@ an injectable clock (used for `ingested_at` and raw audit timestamps).
   IPs per day are `COUNT(DISTINCT ip_hash)` over the day (the same daily hash
   repeats across route classes for one IP, so distinct-over-all-rows is
   correct).
+- **`traffic_5m`** — one request counter per five-minute UTC interval and
+  daily IP hash across all routes. The empty hash counts requests with no IP.
+  Migration `00002_traffic_5m.sql` backfills the window from available raw
+  events. Previously deleted events cannot be reconstructed from daily data.
 - **`raw_access_log`** — append-only audit rows `(id, actor, request_id,
   query_params jsonb, occurred_at)` recorded for every successful raw detail
   query.
@@ -184,6 +188,8 @@ computes cutoffs from the worker clock:
   longer contribute to latency percentiles or raw detail queries.
 - `raw_access_log` rows with `occurred_at` strictly before `now - 90d` are
   deleted (audit retention is fixed at 90 days).
+- `traffic_5m` rows expire independently of raw retention. The worker deletes
+  intervals starting before the last five-minute boundary minus 14 days.
 - `daily_rollups`, `daily_failure_rollups` and `daily_egress_ips` are kept
   forever. Rollups are only incremented from ingested events; pruning raw rows
   never changes them.
@@ -194,7 +200,7 @@ All report routes return `Cache-Control: no-store`, the shared
 `X-Request-ID` header and the shared error envelope
 `{"error":{"code","message","request_id"}}`.
 
-Aggregate endpoints (`overview`, `breakdown`, `failures`, `active`) require
+Aggregate endpoints (`overview`, `breakdown`, `failures`, `active`, `traffic`) require
 role `analytics` via `servicekit.RequireRoles("analytics")`: a valid OIDC
 access token with role `analytics` (or `admin`) is accepted, and the static
 `ADMIN_TOKEN` remains a full-admin break-glass fallback. When neither
@@ -214,6 +220,8 @@ map groups with `OIDC_ROLE_MAP` (for example
 
 ### Reporting window
 
+The `traffic` endpoint has its own fixed window and takes no parameters.
+For the other reports,
 `from` and `to` accept either RFC3339 timestamps or `YYYY-MM-DD` dates and are
 converted to UTC days. Reports cover the **inclusive** UTC day range
 `[fromDay, toDay]`:
@@ -277,6 +285,15 @@ Returns one `days` entry for every UTC day in the inclusive window, ascending:
 `update_check`, `download_resolve + download_fetch`, and `security_fetch`
 respectively. Days without data report zeros. `notes` explains that egress IP
 counts estimate network egress points, not users.
+
+### `GET /v1/admin/analytics/traffic`
+
+Returns 4,032 `points` in ascending order for the last 14 days of completed
+five-minute intervals, including zeros for intervals with no events. Each
+point has a UTC `start` (inclusive), `distinct_egress_ips` and `requests`.
+An IP counts once within each interval regardless of route. Repeated requests
+and requests with no IP all count towards `requests`. Summing interval IP
+counts does not yield daily unique IPs. Daily reports use their own IP sets.
 
 ### `GET /v1/admin/analytics/requests` (raw detail, additive)
 

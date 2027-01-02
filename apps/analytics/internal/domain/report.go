@@ -12,11 +12,19 @@ import (
 
 // Report window limits.
 const (
+	TrafficInterval    = 5 * time.Minute
+	TrafficRetention   = 14 * 24 * time.Hour
 	MaxReportRangeDays = 366
 	DefaultReportDays  = 7
 	maxReportBoundLen  = 64
 	dateLayout         = "2006-01-02"
 )
+
+// TrafficWindow covers exactly 14 days of completed, UTC-aligned intervals.
+func TrafficWindow(now time.Time) (from, to time.Time) {
+	to = now.UTC().Truncate(TrafficInterval)
+	return to.Add(-TrafficRetention), to
+}
 
 // DateRange is an inclusive range of UTC days. FromDay and ToDay are UTC
 // midnights.

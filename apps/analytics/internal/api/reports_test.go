@@ -57,6 +57,7 @@ func TestReportAuthAndNoStore(t *testing.T) {
 		"/v1/admin/analytics/breakdown?dimension=platform",
 		"/v1/admin/analytics/failures",
 		"/v1/admin/analytics/active",
+		"/v1/admin/analytics/traffic",
 	} {
 		rec := unconfigured.request(http.MethodGet, p, "", map[string]string{"Authorization": "Bearer anything"})
 		if rec.Code != http.StatusServiceUnavailable {
@@ -358,6 +359,39 @@ func TestFailuresReport(t *testing.T) {
 	}
 }
 
+func TestTrafficReport(t *testing.T) {
+	env := newTestEnv(t, nil)
+	const path = "/v1/admin/analytics/traffic"
+	if rec := env.request(http.MethodGet, path, "", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous status = %d", rec.Code)
+	}
+	end := env.now
+	env.now = end.Add(3 * time.Minute)
+	events := reportEvents()[:3]
+	events[0]["occurred_at"] = "2027-01-05T11:55:00Z"
+	events[1]["occurred_at"] = "2027-01-05T11:59:59Z"
+	events[2]["occurred_at"] = "2027-01-05T12:00:00Z" // still in progress
+	env.ingest(t, events)
+	rec := env.request(http.MethodGet, path, "", adminHeaders())
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Request-ID") == "" {
+		t.Fatalf("status = %d, headers = %v", rec.Code, rec.Header())
+	}
+	var resp trafficDTO
+	decodeJSON(t, rec, &resp)
+	if len(resp.Points) != 4032 {
+		t.Fatalf("got %d points", len(resp.Points))
+	}
+	for i, point := range resp.Points {
+		want := trafficPointDTO{Start: formatTimestamp(end.Add(time.Duration(i-4032) * 5 * time.Minute))}
+		if i == 4031 {
+			want.DistinctEgressIPs, want.Requests = 1, 2
+		}
+		if point != want {
+			t.Fatalf("point %d = %+v, want %+v", i, point, want)
+		}
+	}
+}
+
 func TestActiveReport(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.ingest(t, reportEvents())
@@ -402,7 +436,7 @@ func TestReportsAfterRawRetention(t *testing.T) {
 
 	// Delete every raw event (rollups and egress rows must remain).
 	cutoff := time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)
-	result, err := env.store.Prune(context.Background(), cutoff, env.now.Add(24*time.Hour))
+	result, err := env.store.Prune(context.Background(), cutoff, env.now.Add(24*time.Hour), cutoff)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}

@@ -33,6 +33,7 @@ const SPECS: readonly SpecCase[] = [
       "/v1/admin/analytics/breakdown": ["get"],
       "/v1/admin/analytics/failures": ["get"],
       "/v1/admin/analytics/active": ["get"],
+      "/v1/admin/analytics/traffic": ["get"],
       "/v1/admin/analytics/requests": ["get"],
     },
     symbols: [
@@ -40,6 +41,7 @@ const SPECS: readonly SpecCase[] = [
       "AnalyticsBreakdown",
       "AnalyticsFailures",
       "AnalyticsActive",
+      "AnalyticsTraffic",
       "AnalyticsRawEvent",
       "AnalyticsRawRequests",
     ],

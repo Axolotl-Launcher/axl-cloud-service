@@ -78,6 +78,7 @@ type MemoryStore struct {
 	rollups      map[rollupKey]RollupRow
 	failures     map[failureKey]int64
 	egress       map[egressKey]struct{}
+	traffic      map[time.Time]map[string]int64
 	accessLog    []RawAccessLog
 	nextEventID  int64
 	nextAccessID int64
@@ -99,6 +100,7 @@ func NewMemoryStoreWithClock(now func() time.Time) *MemoryStore {
 		rollups:  make(map[rollupKey]RollupRow),
 		failures: make(map[failureKey]int64),
 		egress:   make(map[egressKey]struct{}),
+		traffic:  make(map[time.Time]map[string]int64),
 	}
 }
 
@@ -113,8 +115,8 @@ func (s *MemoryStore) Ping(ctx context.Context) error {
 // Close is a no-op for the in-memory store.
 func (s *MemoryStore) Close() {}
 
-// IngestEvents stores raw events and updates rollups, failure rollups and the
-// daily egress IP set in one atomic step.
+// IngestEvents stores raw events and updates five-minute traffic and daily
+// aggregates in one atomic step.
 func (s *MemoryStore) IngestEvents(ctx context.Context, events []domain.Event) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -131,6 +133,12 @@ func (s *MemoryStore) IngestEvents(ctx context.Context, events []domain.Event) e
 		stored.ID = s.nextEventID
 		stored.IngestedAt = ingestedAt
 		s.events = append(s.events, stored)
+
+		bucket := stored.OccurredAt.UTC().Truncate(domain.TrafficInterval)
+		if s.traffic[bucket] == nil {
+			s.traffic[bucket] = make(map[string]int64)
+		}
+		s.traffic[bucket][stored.IPHashDaily]++
 
 		day := stored.OccurredAt.UTC().Format(dateLayout)
 		failed := int64(0)
@@ -402,6 +410,30 @@ func (s *MemoryStore) ActiveDaily(ctx context.Context, q RangeQuery) ([]ActiveRo
 	return out, nil
 }
 
+// Traffic returns non-empty five-minute buckets in [from, to).
+func (s *MemoryStore) Traffic(ctx context.Context, from, to time.Time) (map[time.Time]TrafficCounts, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[time.Time]TrafficCounts)
+	for start, hashes := range s.traffic {
+		if start.Before(from) || !start.Before(to) {
+			continue
+		}
+		var counts TrafficCounts
+		for hash, requests := range hashes {
+			counts.Requests += requests
+			if hash != "" {
+				counts.DistinctEgressIPs++
+			}
+		}
+		out[start] = counts
+	}
+	return out, nil
+}
+
 // DistinctEgressByDay returns the number of distinct daily IP hashes per day
 // for days with at least one matching row. routeClass filters the rows when
 // non-empty.
@@ -484,9 +516,8 @@ func (s *MemoryStore) QueryRawEvents(ctx context.Context, q RawQuery, audit RawA
 	return matched, nil
 }
 
-// Prune deletes raw events occurred before rawCutoff and raw access log rows
-// occurred before accessCutoff. Rollups and egress rows are kept forever.
-func (s *MemoryStore) Prune(ctx context.Context, rawCutoff, accessCutoff time.Time) (PruneResult, error) {
+// Prune applies independent retention cutoffs and keeps all daily aggregates.
+func (s *MemoryStore) Prune(ctx context.Context, rawCutoff, accessCutoff, trafficCutoff time.Time) (PruneResult, error) {
 	if err := ctx.Err(); err != nil {
 		return PruneResult{}, err
 	}
@@ -513,6 +544,12 @@ func (s *MemoryStore) Prune(ctx context.Context, rawCutoff, accessCutoff time.Ti
 		keptLogs = append(keptLogs, entry)
 	}
 	s.accessLog = keptLogs
+	for start, hashes := range s.traffic {
+		if start.Before(trafficCutoff) {
+			result.TrafficDeleted += int64(len(hashes))
+			delete(s.traffic, start)
+		}
+	}
 	return result, nil
 }
 

@@ -33,6 +33,28 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+func TestTrafficUsesFourteenDaysRegardlessOfRawRetention(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2027, 1, 20, 12, 3, 0, 0, time.UTC)
+	boundary := time.Date(2027, 1, 6, 12, 0, 0, 0, time.UTC)
+	st := store.NewMemoryStoreWithClock(func() time.Time { return now })
+	if err := st.IngestEvents(ctx, []domain.Event{
+		retentionEvent(boundary.Add(-time.Second), "expired", domain.RouteUpdateCheck),
+		retentionEvent(boundary, "kept", domain.RouteUpdateCheck),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worker := New(st, 1, time.Hour, discardLogger(), WithClock(func() time.Time { return now }))
+	result, err := worker.RunRetention(ctx)
+	if err != nil || result.EventsDeleted != 2 || result.TrafficDeleted != 1 || len(st.EgressRows()) != 2 {
+		t.Fatalf("prune = %+v, err = %v", result, err)
+	}
+	rows, err := st.Traffic(ctx, boundary.Add(-time.Hour), now)
+	if err != nil || len(rows) != 1 || rows[boundary].Requests != 1 {
+		t.Fatalf("retained traffic = %v, err = %v", rows, err)
+	}
+}
+
 func TestRunRetentionDeletesOnlyOldRawEventsAndAudit(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2027, 1, 20, 12, 0, 0, 0, time.UTC)

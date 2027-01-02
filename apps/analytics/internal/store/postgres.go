@@ -58,6 +58,12 @@ INSERT INTO analytics.daily_egress_ips (day, route_class, ip_hash)
 VALUES ($1::text::date, $2, $3)
 ON CONFLICT DO NOTHING`
 
+const upsertTrafficSQL = `
+INSERT INTO analytics.traffic_5m (bucket_start, ip_hash, requests)
+VALUES ($1, $2, 1)
+ON CONFLICT (bucket_start, ip_hash) DO UPDATE SET
+    requests = analytics.traffic_5m.requests + 1`
+
 const rawEventColumns = `
 id, occurred_at, service, route_class, outcome, status, latency_ms, bytes,
 source, launcher_version, channel, platform, arch, package_kind, priority,
@@ -182,6 +188,8 @@ func (s *PostgresStore) IngestEvents(ctx context.Context, events []domain.Event)
 			batch.Queue(insertEgressSQL, day, e.RouteClass, e.IPHashDaily)
 			queued++
 		}
+		batch.Queue(upsertTrafficSQL, e.OccurredAt.UTC().Truncate(domain.TrafficInterval), e.IPHashDaily)
+		queued++
 	}
 
 	br := tx.SendBatch(ctx, batch)
@@ -425,6 +433,30 @@ GROUP BY day, route_class`, from, to)
 	return out, nil
 }
 
+// Traffic returns non-empty five-minute buckets in [from, to). The primary
+// key already deduplicates hashes across requests, routes and ingest batches.
+func (s *PostgresStore) Traffic(ctx context.Context, from, to time.Time) (map[time.Time]TrafficCounts, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT bucket_start, COUNT(*) FILTER (WHERE ip_hash <> ''), SUM(requests)::bigint
+FROM analytics.traffic_5m
+WHERE bucket_start >= $1 AND bucket_start < $2
+GROUP BY bucket_start`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[time.Time]TrafficCounts)
+	for rows.Next() {
+		var start time.Time
+		var counts TrafficCounts
+		if err := rows.Scan(&start, &counts.DistinctEgressIPs, &counts.Requests); err != nil {
+			return nil, err
+		}
+		out[start.UTC()] = counts
+	}
+	return out, rows.Err()
+}
+
 // DistinctEgressByDay returns the number of distinct daily IP hashes per day
 // for days with at least one matching row.
 func (s *PostgresStore) DistinctEgressByDay(ctx context.Context, fromDay, toDay time.Time, routeClass string) (map[string]int64, error) {
@@ -563,9 +595,8 @@ func scanRawEvent(rows pgx.Rows) (domain.Event, error) {
 	return e, nil
 }
 
-// Prune deletes raw events occurred before rawCutoff and raw access log rows
-// occurred before accessCutoff. Rollups and egress rows are kept forever.
-func (s *PostgresStore) Prune(ctx context.Context, rawCutoff, accessCutoff time.Time) (PruneResult, error) {
+// Prune applies independent retention cutoffs and keeps all daily aggregates.
+func (s *PostgresStore) Prune(ctx context.Context, rawCutoff, accessCutoff, trafficCutoff time.Time) (PruneResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return PruneResult{}, err
@@ -582,6 +613,11 @@ func (s *PostgresStore) Prune(ctx context.Context, rawCutoff, accessCutoff time.
 		return PruneResult{}, err
 	}
 	result.AccessLogDeleted = tag.RowsAffected()
+	tag, err = tx.Exec(ctx, `DELETE FROM analytics.traffic_5m WHERE bucket_start < $1`, trafficCutoff.UTC())
+	if err != nil {
+		return PruneResult{}, err
+	}
+	result.TrafficDeleted = tag.RowsAffected()
 	if err := tx.Commit(ctx); err != nil {
 		return PruneResult{}, err
 	}

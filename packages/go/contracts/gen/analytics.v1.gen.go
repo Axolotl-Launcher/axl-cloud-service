@@ -266,6 +266,23 @@ type AnalyticsRouteClassSummary struct {
 	RouteClass string `json:"route_class"`
 }
 
+// AnalyticsTraffic defines model for AnalyticsTraffic.
+type AnalyticsTraffic struct {
+	Points []AnalyticsTrafficPoint `json:"points"`
+}
+
+// AnalyticsTrafficPoint defines model for AnalyticsTrafficPoint.
+type AnalyticsTrafficPoint struct {
+	// DistinctEgressIps Unique non-empty daily IP hashes within this interval.
+	DistinctEgressIps int64 `json:"distinct_egress_ips"`
+
+	// Requests All requests, including requests without an IP hash.
+	Requests int64 `json:"requests"`
+
+	// Start Inclusive UTC start of the five-minute interval.
+	Start time.Time `json:"start"`
+}
+
 // ErrorDetail Machine-readable error detail shared by every service.
 type ErrorDetail struct {
 	// Code Stable machine-readable error code (for example `not_found`, `revision_conflict` or `invalid_client_context`).

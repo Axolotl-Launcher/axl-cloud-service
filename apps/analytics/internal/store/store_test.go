@@ -371,7 +371,7 @@ func TestMemoryStorePruneKeepsRollupsAndEgress(t *testing.T) {
 
 	rawCutoff := utcDay("2027-01-02") // deletes all Jan 1 events (id 1-4)
 	accessCutoff := utcTime("2027-01-21", 12)
-	result, err := s.Prune(ctx, rawCutoff, accessCutoff)
+	result, err := s.Prune(ctx, rawCutoff, accessCutoff, rawCutoff)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -417,7 +417,7 @@ func TestMemoryStorePruneKeepsRollupsAndEgress(t *testing.T) {
 	}
 
 	// Deleting all raw events in the window leaves rollups but no latencies.
-	if _, err := s.Prune(ctx, utcDay("2027-01-04"), accessCutoff); err != nil {
+	if _, err := s.Prune(ctx, utcDay("2027-01-04"), accessCutoff, utcDay("2027-01-04")); err != nil {
 		t.Fatalf("Prune all: %v", err)
 	}
 	latencies, err := s.LatencyPercentiles(ctx, RangeQuery{FromDay: utcDay("2027-01-01"), ToDay: utcDay("2027-01-03")})
@@ -443,6 +443,46 @@ func TestPercentile(t *testing.T) {
 	}
 }
 
+func TestMemoryTraffic(t *testing.T) {
+	testTraffic(t, NewMemoryStore())
+}
+
+func testTraffic(t *testing.T, s Store) {
+	t.Helper()
+	ctx := context.Background()
+	start := utcDay("2027-02-01")
+	next := start.Add(5 * time.Minute)
+	end := next.Add(5 * time.Minute)
+	if err := s.IngestEvents(ctx, []domain.Event{
+		{OccurredAt: start, IPHashDaily: "first", RouteClass: domain.RouteUpdateCheck},
+		{OccurredAt: next, IPHashDaily: "first"},
+		{OccurredAt: end, IPHashDaily: "excluded"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A delayed batch can add a new IP and another request from a counted IP.
+	if err := s.IngestEvents(ctx, []domain.Event{
+		{OccurredAt: next.Add(-time.Microsecond), IPHashDaily: "first", RouteClass: domain.RouteDownloadFetch},
+		{OccurredAt: start, IPHashDaily: "second"},
+		{OccurredAt: start},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Traffic(ctx, start, end)
+	if err != nil || len(got) != 2 ||
+		got[start] != (TrafficCounts{DistinctEgressIPs: 2, Requests: 4}) ||
+		got[next] != (TrafficCounts{DistinctEgressIPs: 1, Requests: 1}) {
+		t.Fatalf("traffic = %v, err = %v", got, err)
+	}
+	if _, err := s.Prune(ctx, end, end, next); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Traffic(ctx, start, end)
+	if err != nil || len(after) != 1 || after[next] != got[next] {
+		t.Fatalf("traffic after independent pruning = %v, err = %v", after, err)
+	}
+}
+
 func TestPostgresStoreIntegration(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -461,7 +501,7 @@ func TestPostgresStoreIntegration(t *testing.T) {
 		t.Fatalf("NewPostgresStore: %v", err)
 	}
 	defer pg.Close()
-	if _, err := pg.pool.Exec(ctx, `TRUNCATE analytics.events, analytics.daily_rollups, analytics.daily_failure_rollups, analytics.daily_egress_ips, analytics.raw_access_log RESTART IDENTITY`); err != nil {
+	if _, err := pg.pool.Exec(ctx, `TRUNCATE analytics.events, analytics.daily_rollups, analytics.daily_failure_rollups, analytics.daily_egress_ips, analytics.traffic_5m, analytics.raw_access_log RESTART IDENTITY`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	if err := pg.IngestEvents(ctx, contractEvents()); err != nil {
@@ -543,7 +583,7 @@ func TestPostgresStoreIntegration(t *testing.T) {
 	}
 
 	// Retention: raw events pruned, rollups/egress kept, latency unavailable.
-	pruned, err := pg.Prune(ctx, utcDay("2027-01-04"), time.Now().UTC().Add(24*time.Hour))
+	pruned, err := pg.Prune(ctx, utcDay("2027-01-04"), time.Now().UTC().Add(24*time.Hour), utcDay("2027-01-04"))
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -562,4 +602,5 @@ func TestPostgresStoreIntegration(t *testing.T) {
 	if err != nil || len(raw) != 0 {
 		t.Errorf("raw after prune = %d err=%v", len(raw), err)
 	}
+	testTraffic(t, pg)
 }

@@ -410,6 +410,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/admin/analytics/traffic:
+    get:
+      operationId: getAnalyticsTraffic
+      tags: [Analytics admin]
+      summary: Get five-minute request and distinct egress IP counts
+      description: >-
+        Returns the last 14 days of completed five-minute intervals across
+        all route classes in UTC order, including zeroes for empty intervals.
+        Requires the same analytics role or admin token as daily reports.
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Five-minute traffic series.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsTraffic"
+        "401":
+          description: Missing or invalid admin bearer token.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The authenticated principal lacks the `analytics` role.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Rate limit exceeded.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The analytics service is temporarily unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfterOptional"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/analytics/requests:
     get:
       operationId: getAnalyticsRawRequests
@@ -785,6 +846,36 @@ components:
         notes:
           type: string
           description: Methodology notes and caveats for interpreting the estimates.
+    AnalyticsTrafficPoint:
+      type: object
+      additionalProperties: false
+      required: [start, distinct_egress_ips, requests]
+      properties:
+        start:
+          type: string
+          format: date-time
+          description: Inclusive UTC start of the five-minute interval.
+        distinct_egress_ips:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Unique non-empty daily IP hashes within this interval.
+        requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: All requests, including requests without an IP hash.
+    AnalyticsTraffic:
+      type: object
+      additionalProperties: false
+      required: [points]
+      properties:
+        points:
+          type: array
+          minItems: 4032
+          maxItems: 4032
+          items:
+            $ref: "#/components/schemas/AnalyticsTrafficPoint"
     AnalyticsRawEvent:
       type: object
       additionalProperties: false
